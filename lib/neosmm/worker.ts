@@ -4,7 +4,7 @@ import { syncDue } from '@/lib/instagram/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { Json } from '@/types/database';
 
-import { adapterOf, smmEstimate, type Service } from './catalog';
+import { adapterOf, smmEstimate, type Service, takesQuantity } from './catalog';
 import { decCmp, parseDec } from './decimal';
 import { healthOf, type ErrorKind } from './health';
 import { adoptOpenOrders, loadBalance, loadCatalog, loadHealth, neosmm, orderStore, ownerActive, refreshStatuses, smmConfig, type Balance, type Catalog } from './server';
@@ -147,8 +147,16 @@ export async function runWorker({ planId = null, deadlineMs = 25_000 }: { planId
       continue;
     }
 
-    const params: Record<string, string> = { ...((plan.params ?? {}) as Record<string, string>), service: String(plan.service_id), link: plan.target };
-    if (plan.origin === 'split' || 'quantity' in params) params.quantity = String(part.quantity);
+    const params: Record<string, string> = {
+      ...((plan.params ?? {}) as Record<string, string>),
+      // A part's own share (comments / usernames split line by line) over the plan's common parameters.
+      ...((part.params ?? {}) as Record<string, string>),
+      service: String(plan.service_id),
+      link: plan.target,
+    };
+    // Comments / usernames take no quantity: the list is the quantity.
+    if (!takesQuantity(adapterOf(service.type))) delete params.quantity;
+    else if (plan.origin === 'split' || 'quantity' in params) params.quantity = String(part.quantity);
     const row = {
       owner_id: plan.owner_id,
       kind: 'smm',

@@ -5748,6 +5748,7 @@ export type Database = {
           lease_until: string | null
           note: string | null
           order_id: string
+          params: Json | null
           part_index: number
           plan_id: string
           planned_at: string
@@ -5764,6 +5765,7 @@ export type Database = {
           lease_until?: string | null
           note?: string | null
           order_id: string
+          params?: Json | null
           part_index: number
           plan_id: string
           planned_at: string
@@ -5780,6 +5782,7 @@ export type Database = {
           lease_until?: string | null
           note?: string | null
           order_id?: string
+          params?: Json | null
           part_index?: number
           plan_id?: string
           planned_at?: string
@@ -6086,6 +6089,93 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "neosmm_recent_targets_profile_id_fkey"
+            columns: ["profile_id"]
+            isOneToOne: false
+            referencedRelation: "neosmm_profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      neosmm_saved: {
+        Row: {
+          created_at: string
+          extra: Json
+          hidden_at: string | null
+          id: string
+          label: string | null
+          last_parts: number | null
+          last_total: number | null
+          last_used_at: string
+          last_window_hours: number | null
+          owner_id: string | null
+          pinned: boolean
+          platform: string | null
+          profile_id: string | null
+          service_category: string | null
+          service_id: number
+          service_name: string
+          service_type: string | null
+          target: string
+          target_key: string
+          use_count: number
+          variant: string
+        }
+        Insert: {
+          created_at?: string
+          extra?: Json
+          hidden_at?: string | null
+          id?: string
+          label?: string | null
+          last_parts?: number | null
+          last_total?: number | null
+          last_used_at?: string
+          last_window_hours?: number | null
+          owner_id?: string | null
+          pinned?: boolean
+          platform?: string | null
+          profile_id?: string | null
+          service_category?: string | null
+          service_id: number
+          service_name: string
+          service_type?: string | null
+          target: string
+          target_key: string
+          use_count?: number
+          variant?: string
+        }
+        Update: {
+          created_at?: string
+          extra?: Json
+          hidden_at?: string | null
+          id?: string
+          label?: string | null
+          last_parts?: number | null
+          last_total?: number | null
+          last_used_at?: string
+          last_window_hours?: number | null
+          owner_id?: string | null
+          pinned?: boolean
+          platform?: string | null
+          profile_id?: string | null
+          service_category?: string | null
+          service_id?: number
+          service_name?: string
+          service_type?: string | null
+          target?: string
+          target_key?: string
+          use_count?: number
+          variant?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "neosmm_saved_owner_id_fkey"
+            columns: ["owner_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "neosmm_saved_profile_id_fkey"
             columns: ["profile_id"]
             isOneToOne: false
             referencedRelation: "neosmm_profiles"
@@ -11270,6 +11360,7 @@ export type Database = {
       }
       neosmm_queue_release: { Args: { p_order: string }; Returns: undefined }
       neosmm_recover: { Args: never; Returns: number }
+      neosmm_save_service: { Args: { p: Json }; Returns: string }
       neosmm_store_services: {
         Args: { p_items: Json; p_owner: string }
         Returns: undefined

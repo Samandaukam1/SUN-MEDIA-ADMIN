@@ -20,6 +20,8 @@ import { UNKNOWN_RESULT } from '@/lib/neosmm/submit';
 import { formatShortDateTime } from '@/lib/time';
 
 import { RefillTerm, signed } from './bits';
+import { shortService, shortTarget } from './compact';
+import { RepeatDialog, type RepeatSource } from './RepeatDialog';
 
 export type OrderProfile = { id: string; username: string; display_name: string | null; observations: Observation[] };
 
@@ -38,6 +40,7 @@ export function OrdersView({ initial, error: initialError, profiles = {} }: { in
   const [messages, setMessages] = useState<Record<string, string>>({});
   const [kind, setKind] = useState<'all' | keyof typeof KIND>('all');
   const [checkedAt, setCheckedAt] = useState<string | null>(null);
+  const [repeat, setRepeat] = useState<RepeatSource | null>(null);
   const active = orders.some(open);
 
   const reload = useCallback(async (manual: boolean) => {
@@ -112,14 +115,37 @@ export function OrdersView({ initial, error: initialError, profiles = {} }: { in
         <ul className="space-y-3">
           {list.map((o) => (
             <li key={o.id}>
-              <OrderCard order={o} busy={busy} message={messages[o.id]} onAct={act} profile={o.profile_id ? (profiles[o.profile_id] ?? null) : null} />
+              <OrderCard
+                order={o}
+                busy={busy}
+                message={messages[o.id]}
+                onAct={act}
+                profile={o.profile_id ? (profiles[o.profile_id] ?? null) : null}
+                onRepeat={o.kind === 'smm' && o.state !== 'rejected' ? () => setRepeat(repeatOfOrder(o)) : undefined}
+              />
             </li>
           ))}
         </ul>
       )}
+      {repeat ? <RepeatDialog source={repeat} onClose={() => setRepeat(null)} /> : null}
     </div>
   );
 }
+
+const repeatOfOrder = (o: SmmOrder): RepeatSource => {
+  const p = (o.params ?? {}) as Record<string, unknown>;
+  return {
+    serviceId: o.item_id,
+    serviceName: o.item_name,
+    target: o.target,
+    profileId: o.profile_id,
+    extra: Object.fromEntries((['answer_number', 'hashtag', 'comments', 'usernames'] as const).filter((k) => typeof p[k] === 'string' && p[k]).map((k) => [k, String(p[k])])),
+    total: o.quantity,
+    windowHours: null,
+    parts: 1,
+    title: `${shortService(o.item_name)} → ${shortTarget(o.target)}`,
+  };
+};
 
 export function OrderCard({
   order: o,
@@ -127,12 +153,15 @@ export function OrderCard({
   message,
   onAct,
   profile = null,
+  onRepeat,
 }: {
   order: SmmOrder;
   busy: string | null;
   message?: string;
   onAct: (id: string, run: () => Promise<{ ok: boolean; message: string }>) => Promise<void>;
   profile?: OrderProfile | null;
+  /** "Qayta yuborish": the same service on the same target, amount and time chosen again. */
+  onRepeat?: () => void;
 }) {
   const [showCode, setShowCode] = useState(false);
   const [terms, setTerms] = useState<{ days: string; starts: 'accepted' | 'completed'; basis: string } | null>(null);
@@ -330,8 +359,13 @@ export function OrderCard({
         </div>
       ) : null}
 
-      {canCancel || canRefill ? (
+      {canCancel || canRefill || onRepeat ? (
         <div className="flex flex-wrap gap-2">
+          {onRepeat ? (
+            <Button variant="secondary" onClick={onRepeat} icon={<Icon name="rotateCcw" size={15} />}>
+              Qayta yuborish
+            </Button>
+          ) : null}
           {canCancel ? (
             <Button
               variant="danger"

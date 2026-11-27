@@ -268,6 +268,51 @@ export function planSmm(service: Service, input: SmmInput): { ok: true; plan: Sm
   return { ok: true, plan: { params, quantity: quantity!, target: link, billed } };
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Split plans / saved services: what a service type needs besides link and quantity
+// ---------------------------------------------------------------------------------------------------------------
+export type SmmExtra = { answerNumber?: number; hashtag?: string; comments?: string; usernames?: string };
+
+/** Types that can be sent as a plan (one or many parts). Subscription: cost basis unknown; unknown types: never sent. */
+export const SPLITTABLE: Adapter[] = ['default', 'poll', 'hashtag', 'comments', 'usernames'];
+
+export type ExtraPlan =
+  | { ok: true; adapter: Adapter; params: Record<string, string>; list: string[] | null; variant: string; saved: Record<string, string> }
+  | { ok: false; error: string };
+
+/**
+ * The type-specific part of a plan: plan-level parameters (poll answer, hashtag), or — for comments / usernames — the
+ * line list that the parts share out (its length is the total). `variant` keys the saved service (poll answer 2 and
+ * answer 3 on one post are two saved services).
+ */
+export function planExtra(service: Service, extra: SmmExtra | null | undefined): ExtraPlan {
+  const adapter = adapterOf(service.type);
+  if (!adapter) return { ok: false, error: UNSUPPORTED_TYPE(service.type) };
+  if (adapter === 'subscription') return { ok: false, error: SUBSCRIPTION_COST };
+  const e = extra ?? {};
+  if (adapter === 'poll') {
+    if (!inRange(e.answerNumber, 1, 100)) return { ok: false, error: 'So‘rovnoma: ovoz beriladigan javob raqamini kiriting (1, 2, 3…).' };
+    const a = String(e.answerNumber);
+    return { ok: true, adapter, params: { answer_number: a }, list: null, variant: `a:${a}`, saved: { answer_number: a } };
+  }
+  if (adapter === 'hashtag') {
+    const tag = (e.hashtag ?? '').trim();
+    if (!/^#?[\p{L}\p{N}_]{1,100}$/u.test(tag)) return { ok: false, error: 'Hashtagni #teg ko‘rinishida yozing.' };
+    const h = tag.startsWith('#') ? tag : `#${tag}`;
+    return { ok: true, adapter, params: { hashtag: h }, list: null, variant: `h:${h.toLowerCase()}`, saved: { hashtag: h } };
+  }
+  if (adapter === 'comments' || adapter === 'usernames') {
+    const list = lines((adapter === 'comments' ? e.comments : e.usernames) ?? '');
+    if (!list.length) return { ok: false, error: adapter === 'comments' ? 'Izohlarni yozing — har qatorda bittadan.' : 'Foydalanuvchi nomlarini yozing — har qatorda bittadan.' };
+    if (list.some((x) => x.length > 500)) return { ok: false, error: 'Bitta qator 500 belgidan oshmasin.' };
+    return { ok: true, adapter, params: {}, list, variant: '', saved: { [adapter]: list.join('\n') } };
+  }
+  return { ok: true, adapter, params: {}, list: null, variant: '', saved: {} };
+}
+
+/** Does this type take a quantity parameter (comments / usernames: the list length is the quantity). */
+export const takesQuantity = (adapter: Adapter | null) => adapter !== 'comments' && adapter !== 'usernames';
+
 /** The estimate of an SMM order — only with a verified quantity basis of the tariff; otherwise null. */
 export function smmEstimate(service: Service, billed: number, unit: number | null): string | null {
   const rate = parseDec(service.rate);

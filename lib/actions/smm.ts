@@ -36,6 +36,7 @@ import {
   smmOwnerIds,
   type Balance,
   type CatalogKind,
+  saveService,
 } from '@/lib/neosmm/server';
 import { submitOrder, UNKNOWN_RESULT, type NewOrder } from '@/lib/neosmm/submit';
 import { parseTarget, queueKey } from '@/lib/neosmm/targets';
@@ -324,6 +325,8 @@ export async function smmPlace(token: string, raw: OrderInput, reviewed: { price
   // SMM: the canonical target, its profile card (Instagram account links; a post only by the owner's choice), the
   // service's verified refill terms as a snapshot, and the queue key — taken before the provider is called.
   let smm: { key: string; targetKey: string; profileId: string | null; policy: RefillPolicy } | null = null;
+  // "Saqlanganlar": an accepted or queued SMM order is remembered for "Qayta yuborish".
+  let remember: () => Promise<void> = async () => undefined;
   if (review.kind === 'smm') {
     const target = parseTarget(review.target, platformOf({ category: review.category ?? '', name: review.itemName }));
     if (!target) return { ok: false, state: 'blocked', message: 'Havolani tushunib bo‘lmadi.' };
@@ -335,10 +338,30 @@ export async function smmPlace(token: string, raw: OrderInput, reviewed: { price
           ? chosen
           : null;
     smm = { key: queueKey(review.itemId, target), targetKey: target.key, profileId, policy: review.refill ?? { api: review.canRefill, verified: false } };
+    const p = review.providerParams;
+    const extra = Object.fromEntries((['answer_number', 'hashtag', 'comments', 'usernames'] as const).filter((k) => p[k]).map((k) => [k, p[k]]));
+    const r = review;
+    remember = () =>
+      saveService({
+        owner,
+        service: { id: r.itemId, name: r.itemName, category: r.category ?? '', type: r.type ?? '' },
+        target: r.target,
+        info: target,
+        variant: p.answer_number ? `a:${p.answer_number}` : p.hashtag ? `h:${p.hashtag.toLowerCase()}` : '',
+        extra,
+        profileId,
+        total: r.quantity ?? 1,
+        windowHours: 0,
+        parts: 1,
+      });
     await recordTarget(review.target, target, profileId);
     await adoptOpenOrders();
     const { data: holder } = await createAdminClient().rpc('neosmm_queue_acquire', { p_key: smm.key, p_order: token, p_hold: 'sending' });
-    if (holder !== token) return queueManual(owner, token, review, smm);
+    if (holder !== token) {
+      const queued = await queueManual(owner, token, review, smm);
+      if (queued.ok) await remember();
+      return queued;
+    }
   }
 
   const row: NewOrder = {
@@ -368,6 +391,7 @@ export async function smmPlace(token: string, raw: OrderInput, reviewed: { price
     if (smm) await createAdminClient().rpc('neosmm_queue_release', { p_order: token });
     return { ok: false, state: 'blocked', message: e instanceof Error ? e.message : 'Buyurtmani saqlab bo‘lmadi — provayderga yuborilmadi.' };
   }
+  if (outcome.state === 'accepted') await remember();
   if (outcome.state === 'accepted')
     return {
       ok: true,

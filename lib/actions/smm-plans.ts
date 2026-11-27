@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { after } from 'next/server';
 import { z } from 'zod';
 
-import { adapterOf, checkTarget, platformOf, samePrice, smmEstimate } from '@/lib/neosmm/catalog';
+import { checkTarget, planExtra, platformOf, samePrice, smmEstimate, type ExtraPlan } from '@/lib/neosmm/catalog';
 import { decText, parseDec } from '@/lib/neosmm/decimal';
 import { healthOf, type HealthRow } from '@/lib/neosmm/health';
 import { policyFrom, readPolicy, type RefillPolicy } from '@/lib/neosmm/refill';
@@ -19,10 +19,11 @@ import {
   profileExists,
   recordTarget,
   requireSmmOwner,
+  saveService,
   smmConfig,
   smmOwnerIds,
 } from '@/lib/neosmm/server';
-import { MAX_WINDOW_HOURS, sendingTimes, splitQuantity } from '@/lib/neosmm/split';
+import { chunkLines, MAX_WINDOW_HOURS, sendingTimes, splitQuantity } from '@/lib/neosmm/split';
 import { parseTarget, queueKey } from '@/lib/neosmm/targets';
 import { runWorker } from '@/lib/neosmm/worker';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -49,6 +50,15 @@ const planInput = z.object({
   preferred: int.positive().max(100_000_000).nullable().optional(),
   even: z.boolean().optional(),
   profileId: uuid.nullable().optional(),
+  /** Type-specific fields: poll answer, hashtag, comment / username list (its length is the total). */
+  extra: z
+    .object({
+      answerNumber: int.min(1).max(100).optional(),
+      hashtag: z.string().max(120).optional(),
+      comments: z.string().max(20_000).optional(),
+      usernames: z.string().max(20_000).optional(),
+    })
+    .optional(),
 });
 export type PlanInput = z.infer<typeof planInput>;
 
@@ -61,6 +71,8 @@ export type PlanReview = {
   targetKind: 'profile' | 'post' | 'link' | null;
   username: string | null;
   total: number;
+  /** Shown with the service: "Javob: 2", "#teg", "12 ta izoh". */
+  extraLabel: string | null;
   parts: { index: number; quantity: number; at: string; estimate: string }[];
   spacingSeconds: number;
   windowSeconds: number;
@@ -98,14 +110,20 @@ async function buildPlan(owner: string, input: PlanInput, token: string) {
   const balance = await loadBalance();
   const warnings: string[] = [];
 
+  const extra: ExtraPlan = planExtra(service, input.extra);
   let blocked: string | null = null;
   if (!rateUnit) blocked = 'SMM tarifi qaysi miqdor uchun ekani tasdiqlanmagan — narxni hisoblab bo‘lmaydi.';
   else if (!health.orderable) blocked = `Xizmat holati: ${health.label}${health.reason ? ` — ${health.reason}` : ''}. Yangi buyurtma qabul qilinmaydi.`;
-  else if (adapterOf(service.type) !== 'default') blocked = `Bo‘lib yuborish faqat oddiy (Default) xizmatlarda: bu xizmat turi “${service.type}”.`;
+  else if (!extra.ok) blocked = extra.error;
   else blocked = checkTarget(link, platform) ?? (target ? null : 'Havolani tushunib bo‘lmadi.');
 
-  const split = splitQuantity({ total: input.total, min: service.min ?? 1, max: service.max ?? 100_000_000, preferred: input.preferred ?? null, even: !!input.even });
+  // Comments / usernames: the list is the quantity; the parts share it out line by line.
+  const list = extra.ok ? extra.list : null;
+  const total = list ? list.length : input.total;
+  const split = splitQuantity({ total, min: service.min ?? 1, max: service.max ?? 100_000_000, preferred: input.preferred ?? null, even: !!input.even });
   if (!blocked && !split.ok) blocked = split.error;
+  const chunks = list && split.ok ? chunkLines(list, split.parts) : null;
+  const field = extra.ok && extra.adapter === 'usernames' ? 'usernames' : 'comments';
 
   const now = Date.now();
   const start = input.startAt ? Date.parse(input.startAt) : now;
@@ -118,7 +136,6 @@ async function buildPlan(owner: string, input: PlanInput, token: string) {
     ? split.parts.map((quantity, index) => ({ index, quantity, at: new Date(times[index]).toISOString(), estimate: rateUnit ? smmEstimate(service, quantity, rateUnit)! : '0' }))
     : [];
   const estimate = parts.length && rateUnit ? parts.reduce((sum, p) => addDec(sum, p.estimate), '0') : null;
-  if (!blocked && n > 1 && windowSeconds < 60) blocked = 'Bir nechta qism uchun yuborish oralig‘ini (soat) kiriting.';
 
   let queueBusy = false;
   if (target) {
@@ -129,7 +146,8 @@ async function buildPlan(owner: string, input: PlanInput, token: string) {
   const need = estimate ? parseDec(estimate) : null;
   const enough = bal && need ? bal.n * 10n ** BigInt(Math.max(bal.s, need.s) - bal.s) >= need.n * 10n ** BigInt(Math.max(bal.s, need.s) - need.s) : null;
 
-  if (n > 1)
+  if (n > 1 && windowSeconds < 60) warnings.push('Qismlar ketma-ket yuboriladi: har biri oldingisi tugagach (oraliq berilmagan).');
+  else if (n > 1)
     warnings.push(
       `“${input.windowHours} soat” — yuborish oralig‘i, yetkazib berish muddati emas. Provayderning bajarishi va oldingi buyurtmani kutish tugashni kechiktirishi mumkin.`,
     );
@@ -147,7 +165,8 @@ async function buildPlan(owner: string, input: PlanInput, token: string) {
     target: link,
     targetKind: target?.kind ?? null,
     username: target?.username ?? null,
-    total: input.total,
+    total,
+    extraLabel: extraLabelOf(extra, list),
     parts,
     spacingSeconds,
     windowSeconds: n > 1 ? windowSeconds : 0,
@@ -163,7 +182,15 @@ async function buildPlan(owner: string, input: PlanInput, token: string) {
     blocked,
     warnings,
   };
-  return { review, service, target, start: Math.max(start, now) };
+  return { review, service, target, start: Math.max(start, now), extra, chunks, field };
+}
+
+function extraLabelOf(extra: ExtraPlan, list: string[] | null): string | null {
+  if (!extra.ok) return null;
+  if (extra.adapter === 'poll') return `So‘rovnoma javobi: ${extra.params.answer_number}`;
+  if (extra.adapter === 'hashtag') return `Hashtag: ${extra.params.hashtag}`;
+  if (list) return `${list.length.toLocaleString('ru-RU')} ta ${extra.adapter === 'comments' ? 'izoh' : 'foydalanuvchi'}`;
+  return null;
 }
 
 export async function smmPlanReview(raw: PlanInput): Promise<{ ok: true; review: PlanReview } | { ok: false; message: string }> {
@@ -193,8 +220,8 @@ export async function smmPlanCreate(
   } catch (e) {
     return { ok: false, message: e instanceof Error ? e.message : 'Tekshirib bo‘lmadi.' };
   }
-  const { review, service, target, start } = built;
-  if (review.blocked || !target || !review.estimate || !review.priceUnit) return { ok: false, message: review.blocked ?? 'Rejani tuzib bo‘lmadi.' };
+  const { review, service, target, start, extra, chunks, field } = built;
+  if (review.blocked || !target || !review.estimate || !review.priceUnit || !extra.ok) return { ok: false, message: review.blocked ?? 'Rejani tuzib bo‘lmadi.' };
   if (!samePrice(review.price, reviewed.price) || review.estimate !== reviewed.estimate || review.parts.map((p) => p.quantity).join() !== reviewed.parts.join())
     return { ok: false, message: 'Narx yoki chegaralar o‘zgardi — yangi rejani ko‘rib, qayta tasdiqlang.', review };
 
@@ -217,7 +244,7 @@ export async function smmPlanCreate(
       target_key: target.key,
       queue_key: queueKey(service.id, target),
       profile_id: profileId,
-      params: { service: String(service.id), link: review.target },
+      params: { service: String(service.id), link: review.target, ...extra.params },
       total_quantity: review.total,
       spacing_seconds: review.spacingSeconds,
       start_at: new Date(start).toISOString(),
@@ -230,22 +257,48 @@ export async function smmPlanCreate(
       can_refill: service.refill,
       refill_policy: review.refill,
     } as unknown as Json,
-    p_parts: review.parts.map((p) => ({ part_index: p.index, order_id: randomUUID(), quantity: p.quantity, billed: p.quantity, estimate: p.estimate, planned_at: p.at })) as unknown as Json,
+    p_parts: review.parts.map((p) => ({
+      part_index: p.index,
+      order_id: randomUUID(),
+      quantity: p.quantity,
+      billed: p.quantity,
+      estimate: p.estimate,
+      planned_at: p.at,
+      ...(chunks ? { params: { [field]: chunks[p.index].join('\n') } } : {}),
+    })) as unknown as Json,
   });
   if (error) return { ok: false, message: 'Rejani saqlab bo‘lmadi — hech narsa yuborilmadi.' };
   await recordTarget(review.target, target, profileId);
+  if (data !== 'exists')
+    await saveService({
+      owner,
+      service,
+      target: review.target,
+      info: target,
+      variant: extra.variant,
+      extra: extra.saved,
+      profileId,
+      total: review.total,
+      windowHours: review.windowSeconds / 3600,
+      parts: review.parts.length,
+    });
   if (data === 'exists') return { ok: true, message: 'Bu reja allaqachon yaratilgan.', planId: token };
   // The first part, when due now, goes out right away (same checks and locks as the scheduled run).
   after(() => runWorker({ planId: token, deadlineMs: 25_000 }).then(() => undefined, () => undefined));
   return {
     ok: true,
     planId: token,
-    message: `Reja saqlandi: ${review.parts.length} ta qism. Server ularni o‘z vaqtida yuboradi — brauzer yopiq bo‘lsa ham.`,
+    message:
+      review.parts.length > 1
+        ? `Reja saqlandi: ${review.parts.length} ta qism. Server ularni o‘z vaqtida yuboradi — brauzer yopiq bo‘lsa ham.`
+        : Date.parse(review.parts[0].at) <= Date.now() + 60_000
+          ? 'Yuborildi: server buyurtmani hozir provayderga beradi (shu havolada oldingi buyurtma tugamagan bo‘lsa — u tugagach).'
+          : `Rejalashtirildi: ${new Date(review.parts[0].at).toLocaleString('ru-RU', { timeZone: 'Asia/Tashkent', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} da yuboriladi.`,
   };
 }
 
 const PLAN_COLUMNS =
-  'id, origin, service_id, service_name, service_category, target, target_key, queue_key, profile_id, total_quantity, part_count, spacing_seconds, start_at, window_seconds, price, price_unit, currency, estimate, can_cancel, can_refill, refill_policy, status, pause_reason, paused_at, created_at';
+  'id, origin, service_id, service_name, service_category, service_type, target, target_key, queue_key, profile_id, params, total_quantity, part_count, spacing_seconds, start_at, window_seconds, price, price_unit, currency, estimate, can_cancel, can_refill, refill_policy, status, pause_reason, paused_at, created_at';
 
 export async function smmPlans() {
   await requireSmmOwner();
@@ -491,4 +544,89 @@ export async function smmProfileList() {
   await requireSmmOwner();
   const { data } = await createAdminClient().from('neosmm_profiles').select('id, username, display_name').order('username').limit(300);
   return data ?? [];
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Saved services ("Saqlanganlar"): one button to send a service given before again
+// ---------------------------------------------------------------------------------------------------------------
+const SAVED_COLUMNS =
+  'id, service_id, service_name, service_category, service_type, platform, target, target_key, variant, profile_id, extra, label, pinned, last_total, last_window_hours, last_parts, use_count, last_used_at, created_at';
+
+export type SavedService = {
+  id: string;
+  service_id: number;
+  service_name: string;
+  service_category: string | null;
+  service_type: string | null;
+  platform: string | null;
+  target: string;
+  target_key: string;
+  variant: string;
+  profile_id: string | null;
+  extra: Record<string, string>;
+  label: string | null;
+  pinned: boolean;
+  last_total: number | null;
+  last_window_hours: number | null;
+  last_parts: number | null;
+  use_count: number;
+  last_used_at: string;
+  created_at: string;
+  /** The open plan on this service + target, if any (sending now / waiting). */
+  active: { planId: string; status: string; sent: number; parts: number } | null;
+};
+
+export async function smmSaved(): Promise<{ ok: true; saved: SavedService[] } | { ok: false; message: string; saved: SavedService[] }> {
+  await requireSmmOwner();
+  const db = createAdminClient();
+  const { data, error } = await db.from('neosmm_saved').select(SAVED_COLUMNS).is('hidden_at', null).order('pinned', { ascending: false }).order('last_used_at', { ascending: false }).limit(300);
+  if (error) return { ok: false, message: 'Saqlanganlarni o‘qib bo‘lmadi.', saved: [] };
+  const { data: open } = await db
+    .from('neosmm_plans')
+    .select('id, service_id, target_key, status, part_count, created_at')
+    .in('owner_id', smmOwnerIds())
+    .in('status', ['active', 'paused'])
+    .order('created_at', { ascending: false })
+    .limit(200);
+  const ids = (open ?? []).map((p) => p.id);
+  const { data: sentRows } = ids.length ? await db.from('neosmm_plan_parts').select('plan_id').in('plan_id', ids).eq('state', 'sent') : { data: [] };
+  const sent = new Map<string, number>();
+  for (const r of sentRows ?? []) sent.set(r.plan_id, (sent.get(r.plan_id) ?? 0) + 1);
+  const byKey = new Map<string, SavedService['active']>();
+  for (const p of open ?? []) {
+    const k = `${p.service_id}|${p.target_key}`;
+    if (!byKey.has(k)) byKey.set(k, { planId: p.id, status: p.status, sent: sent.get(p.id) ?? 0, parts: p.part_count });
+  }
+  return {
+    ok: true,
+    saved: (data ?? []).map((r) => ({
+      ...r,
+      extra: (r.extra ?? {}) as Record<string, string>,
+      last_window_hours: r.last_window_hours === null ? null : Number(r.last_window_hours),
+      active: byKey.get(`${r.service_id}|${r.target_key}`) ?? null,
+    })),
+  };
+}
+
+export async function smmSavedUpdate(id: string, patch: { pinned?: boolean; label?: string | null; hidden?: boolean }): Promise<{ ok: boolean; message: string }> {
+  await requireSmmOwner();
+  if (!uuid.safeParse(id).success) return { ok: false, message: 'Topilmadi.' };
+  const row: { pinned?: boolean; label?: string | null; hidden_at?: string | null } = {};
+  if (patch.pinned !== undefined) row.pinned = !!patch.pinned;
+  if (patch.label !== undefined) row.label = (patch.label ?? '').trim().slice(0, 80) || null;
+  if (patch.hidden !== undefined) row.hidden_at = patch.hidden ? new Date().toISOString() : null;
+  const { error } = await createAdminClient().from('neosmm_saved').update(row).eq('id', id);
+  if (error) return { ok: false, message: 'Saqlab bo‘lmadi.' };
+  return { ok: true, message: patch.hidden ? 'Ro‘yxatdan olindi (buyurtmalar tarixi saqlanadi).' : 'Saqlandi.' };
+}
+
+/** The live catalogue entry of a saved service (limits, tariff, health) — for the repeat form's preview. */
+export async function smmServiceInfo(serviceId: number) {
+  const owner = await requireSmmOwner();
+  if (!Number.isSafeInteger(serviceId) || serviceId <= 0) return { ok: false as const, message: 'Xizmat topilmadi.' };
+  const catalog = await loadCatalog(owner, 'services');
+  const service = catalog.items.find((s) => s.id === serviceId);
+  if (!service) return { ok: false as const, message: catalog.error ?? 'Bu xizmat hozir NeoSMM ro‘yxatida yo‘q (o‘chirilgan yoki to‘xtatilgan).' };
+  const health = healthOf((await loadHealth()).get(service.id) ?? null);
+  return { ok: true as const, service, health: { label: health.label, reason: health.reason, orderable: health.orderable }, rateUnit: smmConfig().rateUnit };
 }

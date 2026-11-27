@@ -316,3 +316,44 @@ export async function recordTarget(target: string, info: TargetInfo, profileId: 
     () => undefined,
   );
 }
+
+/**
+ * Saved services ("Saqlanganlar"): every order / plan given here is remembered by service + target + variant, with
+ * the last total and timing, so it can be sent again with one button. Never blocks the order itself.
+ */
+export async function saveService(a: {
+  owner: string;
+  service: Pick<Service, 'id' | 'name' | 'category' | 'type'> & Partial<Service>;
+  target: string;
+  info: TargetInfo;
+  variant: string;
+  extra: Record<string, string>;
+  profileId: string | null;
+  total: number;
+  windowHours: number;
+  parts: number;
+}) {
+  await createAdminClient()
+    .rpc('neosmm_save_service', {
+      p: {
+        owner_id: a.owner,
+        service_id: a.service.id,
+        service_name: a.service.name.slice(0, 500),
+        service_category: a.service.category?.slice(0, 200) ?? null,
+        service_type: a.service.type?.slice(0, 80) ?? null,
+        platform: a.info.platform,
+        target: a.target.slice(0, 500),
+        target_key: a.info.key,
+        variant: a.variant.slice(0, 140),
+        profile_id: a.profileId,
+        extra: a.extra,
+        last_total: a.total,
+        last_window_hours: Math.round(a.windowHours * 100) / 100,
+        last_parts: a.parts,
+      } as unknown as Json,
+    })
+    .then(
+      () => undefined,
+      () => undefined,
+    );
+}

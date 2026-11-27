@@ -9,7 +9,7 @@ import { Checkbox, SelectInput, TextArea, TextInput } from '@/components/ui/Inpu
 import { Notice } from '@/components/ui/Notice';
 import { smmPlace, smmReview, type OrderInput, type Review } from '@/lib/actions/smm';
 import { smmProfileList } from '@/lib/actions/smm-plans';
-import { adapterOf, lines, platformOf, SUBSCRIPTION_COST, UNSUPPORTED_TYPE, type DonatProduct, type Gift, type Service } from '@/lib/neosmm/catalog';
+import { adapterOf, lines, platformOf, SPLITTABLE, SUBSCRIPTION_COST, UNSUPPORTED_TYPE, type DonatProduct, type Gift, type Service } from '@/lib/neosmm/catalog';
 import { formatSom } from '@/lib/neosmm/decimal';
 import type { HealthRow } from '@/lib/neosmm/health';
 import type { Balance } from '@/lib/neosmm/server';
@@ -250,7 +250,27 @@ export function OrderDialog({
       ) : target.kind === 'smm' && mode === 'split' ? (
         <div className="space-y-4">
           <ModeSwitch mode={mode} onChange={setMode} />
-          <SplitPlanner service={target.service} link={f.link ?? ''} profileId={profileId} targetField={targetInput} onClose={onClose} />
+          <SplitPlanner
+            service={target.service}
+            link={f.link ?? ''}
+            profileId={profileId}
+            targetField={targetInput}
+            defaultSplit
+            initial={{
+              total: num(f.quantity ?? '') ?? null,
+              extra: Object.fromEntries(
+                (
+                  [
+                    ['answer_number', f.answer],
+                    ['hashtag', f.hashtag],
+                    ['comments', f.comments],
+                    ['usernames', f.usernames],
+                  ] as const
+                ).filter(([, v]) => !!v) as [string, string][],
+              ),
+            }}
+            onClose={onClose}
+          />
         </div>
       ) : (
         <form
@@ -262,7 +282,7 @@ export function OrderDialog({
         >
           {target.kind === 'smm' ? <ServiceSummary service={target.service} rateUnit={rateUnit} /> : null}
           {target.kind === 'smm' ? <ServiceHealthPanel service={target.service} row={health} onChange={(row) => onHealthChange?.(row)} /> : null}
-          {target.kind === 'smm' && adapter === 'default' ? <ModeSwitch mode={mode} onChange={setMode} /> : null}
+          {target.kind === 'smm' && adapter && SPLITTABLE.includes(adapter) ? <ModeSwitch mode={mode} onChange={setMode} /> : null}
           {lastRejection ? (
             <Notice tone="warning" title={`${formatShortDateTime(lastRejection.at)} dagi urinish qabul qilinmagan`}>
               {lastRejection.message}
@@ -358,7 +378,7 @@ function ModeSwitch({ mode, onChange }: { mode: 'single' | 'split'; onChange: (m
       {(
         [
           ['single', 'Bitta buyurtma'],
-          ['split', 'Bo‘lib yuborish'],
+          ['split', 'Vaqt / bo‘lib yuborish'],
         ] as const
       ).map(([k, label]) => (
         <button

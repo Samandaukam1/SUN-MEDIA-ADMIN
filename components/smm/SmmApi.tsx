@@ -14,15 +14,17 @@ import type { Balance, Catalog, CatalogKind } from '@/lib/neosmm/server';
 import type { DonatProduct, Gift, Service } from '@/lib/neosmm/catalog';
 import type { HealthRow } from '@/lib/neosmm/health';
 import type { Observation } from '@/lib/neosmm/profiles';
+import type { SavedService } from '@/lib/actions/smm-plans';
 import { formatShortDateTime } from '@/lib/time';
 
 import { DonatView, GiftsView } from './FixedViews';
 import { OrdersView, type OrderProfile, type SmmOrder } from './OrdersView';
 import { PlansView, type SmmPlan } from './PlansView';
 import { ProfilesView, type IgCallback, type SmmProfileCard } from './ProfilesView';
+import { SavedView } from './SavedView';
 import { ServicesView } from './ServicesView';
 
-export type SmmTab = 'hisob' | 'xizmatlar' | 'buyurtmalar' | 'rejalar' | 'profillar' | 'donat' | 'sovgalar';
+export type SmmTab = 'hisob' | 'saqlangan' | 'xizmatlar' | 'buyurtmalar' | 'rejalar' | 'profillar' | 'donat' | 'sovgalar';
 export type SmmConfig = { keyConfigured: boolean; rateUnit: number | null };
 
 export const BOT_URL = 'https://t.me/neosmmbot';
@@ -38,6 +40,7 @@ export function SmmApi({
   catalog,
   health = [],
   plans = null,
+  saved = null,
   profiles = null,
   openProfile = null,
   igConfigured = false,
@@ -51,6 +54,7 @@ export function SmmApi({
   catalog: Catalog<CatalogKind> | null;
   health?: HealthRow[];
   plans?: { plans: SmmPlan[]; error: string | null } | null;
+  saved?: { saved: SavedService[]; error: string | null } | null;
   profiles?: SmmProfileCard[] | null;
   openProfile?: string | null;
   igConfigured?: boolean;
@@ -109,6 +113,7 @@ export function SmmApi({
   const balanceText = lastGood ? formatSom(lastGood.balance, lastGood.currency) : null;
   const tabs = [
     { key: 'hisob', label: 'Hisob', href: '/smm-api' },
+    { key: 'saqlangan', label: 'Saqlanganlar', href: '/smm-api?bolim=saqlangan' },
     { key: 'xizmatlar', label: 'Xizmatlar', href: '/smm-api?bolim=xizmatlar' },
     { key: 'buyurtmalar', label: 'Buyurtmalar', href: '/smm-api?bolim=buyurtmalar', count: orders.length || undefined },
     { key: 'rejalar', label: 'Rejalar', href: '/smm-api?bolim=rejalar' },
@@ -164,6 +169,7 @@ export function SmmApi({
       {tab === 'hisob' ? <Overview config={config} orders={orders} /> : null}
       {tab === 'xizmatlar' && catalog ? <ServicesView catalog={catalog as Catalog<'services'>} config={config} balance={lastGood} rejections={rejections} health={health} /> : null}
       {tab === 'buyurtmalar' ? <OrdersView initial={orders} error={ordersError} profiles={orderProfiles} /> : null}
+      {tab === 'saqlangan' && saved ? <SavedView initial={saved.saved} error={saved.error} /> : null}
       {tab === 'rejalar' && plans ? <PlansView initial={plans.plans} error={plans.error} /> : null}
       {tab === 'profillar' && profiles ? <ProfilesView initial={profiles} openId={openProfile} igConfigured={igConfigured} igResult={igResult} /> : null}
       {tab === 'donat' && catalog ? <DonatView catalog={catalog as Catalog<'donat_services'>} balance={lastGood} /> : null}

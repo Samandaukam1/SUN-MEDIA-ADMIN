@@ -94,3 +94,15 @@ export function projectSending(parts: { state: string; due_at: string; dispatche
     return at;
   });
 }
+
+/** A line list (comments / usernames) cut into consecutive chunks of the given sizes — every line used once, in order. */
+export function chunkLines(list: string[], sizes: number[]): string[][] | null {
+  if (sizes.reduce((a, b) => a + b, 0) !== list.length) return null;
+  const out: string[][] = [];
+  let at = 0;
+  for (const n of sizes) {
+    out.push(list.slice(at, at + n));
+    at += n;
+  }
+  return out;
+}

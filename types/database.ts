@@ -3370,6 +3370,80 @@ export type Database = {
           },
         ]
       }
+      day_plan_items: {
+        Row: {
+          assignee_id: string | null
+          client_id: string | null
+          created_at: string
+          created_by: string | null
+          done_at: string | null
+          done_by: string | null
+          id: string
+          kind: string
+          note: string | null
+          plan_date: string
+          start_time: string | null
+          updated_at: string
+        }
+        Insert: {
+          assignee_id?: string | null
+          client_id?: string | null
+          created_at?: string
+          created_by?: string | null
+          done_at?: string | null
+          done_by?: string | null
+          id?: string
+          kind?: string
+          note?: string | null
+          plan_date: string
+          start_time?: string | null
+          updated_at?: string
+        }
+        Update: {
+          assignee_id?: string | null
+          client_id?: string | null
+          created_at?: string
+          created_by?: string | null
+          done_at?: string | null
+          done_by?: string | null
+          id?: string
+          kind?: string
+          note?: string | null
+          plan_date?: string
+          start_time?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "day_plan_items_assignee_id_fkey"
+            columns: ["assignee_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "day_plan_items_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "day_plan_items_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "day_plan_items_done_by_fkey"
+            columns: ["done_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       deadline_alert_log: {
         Row: {
           due_at: string
@@ -9470,6 +9544,42 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "social_accounts"
             referencedColumns: ["id", "client_id"]
+          },
+        ]
+      }
+      story_checks: {
+        Row: {
+          check_date: string
+          client_id: string
+          done_at: string
+          done_by: string | null
+        }
+        Insert: {
+          check_date: string
+          client_id: string
+          done_at?: string
+          done_by?: string | null
+        }
+        Update: {
+          check_date?: string
+          client_id?: string
+          done_at?: string
+          done_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "story_checks_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "story_checks_done_by_fkey"
+            columns: ["done_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
           },
         ]
       }

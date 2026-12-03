@@ -30,6 +30,7 @@ export default async function PanelLayout({ children }: { children: React.ReactN
     ...(smmOwner ? [{ key: 'smm', label: 'Smm Api', icon: 'trendingUp' as const, href: '/smm-api', pages: [{ href: '/smm-api', label: 'Smm Api' }] }] : []),
   ];
   const create: CreateItem[] = [
+    can(context, 'tasks.manage') ? { href: '/work/kun-rejasi', label: 'Kun rejasiga qo‘shish', icon: 'calendar' as const, hint: 'Soat, mijoz, nima — bir qatorda' } : null,
     // "+ Vazifa yaratish" is the main action: content, script, equipment, shooting, montaj and post in one task.
     can(context, 'tasks.manage') ? { href: '/work/tasks/yaratish', label: 'Vazifa yaratish', icon: 'checkSquare' as const, hint: 'Kontent, ssenariy, syomka, montaj, post' } : null,
     can(context, 'tasks.manage') ? { href: '/work/tasks/new', label: 'Oddiy vazifa', icon: 'checkSquare' as const, hint: 'Bitta ish: kimga va qachongacha' } : null,

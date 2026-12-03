@@ -28,6 +28,7 @@ const SECTIONS: NavSection[] = [
     label: 'Ish jarayoni',
     icon: 'layers',
     pages: [
+      { href: '/work/kun-rejasi', label: 'Kun rejasi' },
       { href: '/work/content', label: 'Kontent', anyOf: ['content.manage', 'clients.read_all', 'approvals.manage'] },
       { href: '/work/calendar', label: 'Kalendar', anyOf: ['content.manage', 'shootings.manage', 'clients.read_all'] },
       { href: '/work/shootings', label: 'Syomkalar', anyOf: ['shootings.manage', 'clients.read_all'] },

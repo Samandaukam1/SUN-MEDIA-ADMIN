@@ -2,7 +2,8 @@
  * SUN MEDIA — Smm Api → Google Sheets ("Claud" varag'i).
  *
  * Server (sunmediagroup.uz) har daqiqada yangi / o'zgargan buyurtmalarni shu web-ilovaga yuboradi; bu kod ularni
- * "Claud" varag'iga yozadi yoki mavjud qatorni yangilaydi. Qator kaliti yashirin K ustunida ("SYNC ID") turadi.
+ * "Claud" varag'iga yozadi yoki mavjud qatorni yangilaydi. Qator kaliti qatorning ko'rinmas metadata'sida turadi
+ * ("smm_sync"): ustun qo'shilmaydi, yashirilmaydi; saralansa ham qator bilan birga ko'chadi.
  *
  * O'rnatish (bir marta):
  *   1. script.google.com → New project (yoki Sheets → Kengaytmalar → Apps Script) → shu kodni to'liq qo'ying → Saqlash.
@@ -22,7 +23,7 @@ var SPREADSHEET_ID = '1sCfzMd2cK-_TyBB5-_SaBzxb2363IuN9k8nGroyrH5U';
 var SHEET_NAME = 'Claud';
 var HEADER_ROW = 5;
 var FIRST_ROW = 6;
-var KEY_COL = 11; // K
+var META_KEY = 'smm_sync';
 var MAP_SHEET = 'SMM Loyihalar';
 // Loyiha nomlari shu ustunlardan yig'iladi (varaq → ustun raqamlari).
 var PROJECT_SOURCES = { Hisobot: [2], SUN: [2, 8], Plan: [3], TARGET: [1], Claud: [2] };
@@ -34,6 +35,8 @@ function doPost(e) {
     var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     var secret = PropertiesService.getScriptProperties().getProperty('SECRET');
     if (!secret || body.secret !== secret) return json_({ ok: false, error: 'secret' });
+    if (body.check) return json_({ ok: true, columns: describe_() });
+    if (Array.isArray(body.remove)) { lock.waitLock(20000); return json_({ ok: true, removed: removeRows_(body.remove) }); }
     if (!Array.isArray(body.rows)) return json_({ ok: false, error: 'rows' });
     lock.waitLock(20000);
     var written = writeRows_(body.rows);
@@ -57,82 +60,198 @@ function writeRows_(rows) {
   var ss = SpreadsheetApp.getActiveSpreadsheet() || SpreadsheetApp.openById(SPREADSHEET_ID);
   var sh = ss.getSheetByName(SHEET_NAME);
   if (!sh) throw new Error('"' + SHEET_NAME + '" varag‘i topilmadi');
-  ensureKeyColumn_(sh);
+  // Eski versiya K5 ga yozgan sarlavha (endi kerak emas).
+  var oldHead = sh.getRange(HEADER_ROW, 11);
+  if (oldHead.getValue() === 'SYNC ID') oldHead.setValue('');
+
+  var rowOfKey = {};
+  sh.createDeveloperMetadataFinder().withKey(META_KEY).find().forEach(function (m) {
+    var loc = m.getLocation();
+    if (loc.getLocationType() === SpreadsheetApp.DeveloperMetadataLocationType.ROW) rowOfKey[m.getValue()] = loc.getRow().getRow();
+  });
+  var taken = {};
+  Object.keys(rowOfKey).forEach(function (k) { taken[rowOfKey[k]] = true; });
 
   var last = Math.max(sh.getLastRow(), FIRST_ROW);
-  var data = sh.getRange(FIRST_ROW, 1, last - FIRST_ROW + 1, KEY_COL).getValues();
-  var rowOfKey = {};
-  for (var i = 0; i < data.length; i++) if (data[i][KEY_COL - 1]) rowOfKey[data[i][KEY_COL - 1]] = FIRST_ROW + i;
-  var finder = projectFinder_(ss, data);
-  var types = typeOptions_(sh);
+  var data = sh.getRange(FIRST_ROW, 1, last - FIRST_ROW + 1, 10).getValues();
+  var defaults = sh.getRange(FIRST_ROW, 1, 1, 10).getDataValidations()[0];
+  var kinds = kindsOf_(defaults, data);
+  var finder = projectFinder_(ss, data, optionsOf_(defaults[1]) || []);
 
   var written = [];
   rows.forEach(function (r) {
     if (!r || !/^[op]:[0-9a-f-]{36}$/.test(r.key)) return;
     var row = rowOfKey[r.key];
     if (!row) {
-      row = firstEmptyRow_(data);
-      data[row - FIRST_ROW] = data[row - FIRST_ROW] || [];
-      data[row - FIRST_ROW][KEY_COL - 1] = r.key;
-      data[row - FIRST_ROW][0] = r.date || '-';
+      row = firstEmptyRow_(data, taken);
+      taken[row] = true;
       rowOfKey[r.key] = row;
+      sh.getRange(row + ':' + row).addDeveloperMetadata(META_KEY, r.key);
     }
+    // Shu qatorning o'z qoidasi (dropdown) bo'lsa o'sha, bo'lmasa 6-qatorniki.
+    var own = sh.getRange(row, 1, 1, 10).getDataValidations()[0];
+    var rule = function (c) { return own[c] || defaults[c]; };
     var currentProject = String(sh.getRange(row, 2).getValue() || '').trim();
-    var project = currentProject || finder(r);
-    var values = [[
-      text_(r.date), project, text_(r.active), text_(r.until), pickType_(r.type, types),
-      text_(r.start), text_(r.done), text_(r.waiting), text_(r.som), text_(r.url),
-    ]];
-    sh.getRange(row, 1, 1, 10).setValues(values);
-    sh.getRange(row, KEY_COL).setValue(r.key);
-    finder.learn(r, project);
+    var raw = [r.date, currentProject || finder(r), r.active, r.until, r.type, r.start, r.done, r.waiting, r.som, r.url];
+    var values = raw.map(function (v, c) {
+      if (c === 1 && currentProject) return sh.getRange(row, 2).getValue();
+      return cell_(v, rule(c), kinds[c], c === 6);
+    });
+    var range = sh.getRange(row, 1, 1, 10);
+    range.setValues([values]);
+    values.forEach(function (v, c) {
+      if (v instanceof Date) range.getCell(1, c + 1).setNumberFormat('dd.mm.yyyy');
+      // SO'M: faqat son ("13 300"), "so'm" so'zisiz.
+      else if (c === 8 && typeof v === 'number') range.getCell(1, c + 1).setNumberFormat('#,##0');
+    });
+    data[row - FIRST_ROW] = values;
+    finder.learn(r, String(values[1] || ''));
     written.push(r.key);
   });
   return written;
 }
 
-// Sana va sonlar Sheets o'zi o'girib yubormasligi uchun matn sifatida yoziladi ("05.12.2026", "1 439").
-function text_(v) {
-  v = v == null ? '' : String(v);
-  return v && /^[0-9.,\s+-]+$/.test(v) && !/\s/.test(v.slice(-1)) ? "'" + v : v;
-}
-
-function ensureKeyColumn_(sh) {
-  var head = sh.getRange(HEADER_ROW, KEY_COL);
-  if (head.getValue() !== 'SYNC ID') {
-    head.setValue('SYNC ID');
-    sh.hideColumns(KEY_COL);
+// Har ustunda allaqachon nima turadi: sana, son yoki matn (qo'lda kiritilgan qatorlarga qarab).
+function kindsOf_(rules, data) {
+  var kinds = [];
+  for (var c = 0; c < 10; c++) {
+    var kind = isDateRule_(rules[c]) ? 'date' : '';
+    for (var i = 0; !kind && i < data.length; i++) {
+      var v = data[i][c];
+      if (v === '' || v == null) continue;
+      kind = v instanceof Date ? 'date' : typeof v === 'number' ? 'number' : 'text';
+    }
+    kinds.push(kind || 'text');
   }
+  return kinds;
 }
 
-function firstEmptyRow_(data) {
-  for (var i = 0; i < data.length; i++) {
-    var empty = true;
-    for (var c = 0; c < 10; c++) if (String(data[i][c] || '').trim()) { empty = false; break; }
-    if (empty && !data[i][KEY_COL - 1]) return FIRST_ROW + i;
-  }
-  return FIRST_ROW + data.length;
+function isDateRule_(rule) {
+  try { return !!rule && String(rule.getCriteriaType()).indexOf('DATE_') === 0; } catch (_) { return false; }
 }
 
-function typeOptions_(sh) {
+function isCheckbox_(rule) {
+  try { return !!rule && rule.getCriteriaType() === SpreadsheetApp.DataValidationCriteria.CHECKBOX; } catch (_) { return false; }
+}
+
+// Dropdown variantlari (ro'yxat yoki boshqa oraliqdan); dropdown bo'lmasa null.
+function optionsOf_(rule) {
+  if (!rule) return null;
   try {
-    var rule = sh.getRange(FIRST_ROW, 5).getDataValidation();
-    if (!rule) return [];
-    var args = rule.getCriteriaValues();
-    if (rule.getCriteriaType() === SpreadsheetApp.DataValidationCriteria.VALUE_IN_LIST) return args[0] || [];
-    if (rule.getCriteriaType() === SpreadsheetApp.DataValidationCriteria.VALUE_IN_RANGE) {
-      return args[0].getValues().map(function (x) { return String(x[0] || '').trim(); }).filter(String);
+    var t = rule.getCriteriaType(), a = rule.getCriteriaValues();
+    if (t === SpreadsheetApp.DataValidationCriteria.VALUE_IN_LIST) return (a[0] || []).map(function (x) { return String(x).trim(); }).filter(String);
+    if (t === SpreadsheetApp.DataValidationCriteria.VALUE_IN_RANGE) {
+      return a[0].getValues().reduce(function (acc, r) { return acc.concat(r); }, [])
+        .map(function (x) { return String(x == null ? '' : x).trim(); }).filter(String);
     }
   } catch (_) {}
-  return [];
+  return null;
 }
 
-// "Follower" ↔ "Followers", "Views" ↔ "View": ro'yxatdagi eng yaqin variant; topilmasa serverdagi nom.
-function pickType_(type, options) {
-  if (!type) return '';
-  var t = norm_(type).replace(/s$/, '');
-  for (var i = 0; i < options.length; i++) if (norm_(options[i]).replace(/s$/, '') === t) return options[i];
-  return type;
+// Bitta katak: dropdown bo'lsa faqat o'zining varianti (mos kelmasa bo'sh), belgilash katagi bo'lsa true/false,
+// sana ustuniga haqiqiy sana, son ustuniga son, qolganiga matn.
+function cell_(value, rule, kind, isStatus) {
+  if (isCheckbox_(rule)) return isStatus ? norm_(value).indexOf('complet') === 0 : !!value;
+  if (value === '' || value == null) return '';
+  var options = optionsOf_(rule);
+  if (options) {
+    if (isStatus) return pickStatus_(value, options);
+    // "Story Views" → ro'yxatda faqat "Views" bo'lsa o'sha.
+    return pick_(value, options) || pick_(String(value).split(/\s+/).pop(), options);
+  }
+  if (kind === 'date') {
+    var m = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(String(value));
+    return m ? new Date(+m[3], +m[2] - 1, +m[1]) : text_(value);
+  }
+  if (kind === 'number') {
+    var n = String(value).replace(/[^0-9,.\-]/g, '').replace(',', '.');
+    return /^-?\d+(\.\d+)?$/.test(n) ? Number(n) : text_(value);
+  }
+  return text_(value);
+}
+
+var stem_ = function (x) { return norm_(x).replace(/ll/g, 'l').replace(/(ed|es|s)$/, ''); };
+
+// "Follower" ↔ "Followers", "Like" ↔ "Likes", "SUN MEDIA" ↔ "Sun Media": ro'yxatdagi variantning o'zi; topilmasa ''.
+function pick_(value, options) {
+  var v = norm_(value), i;
+  if (!v) return '';
+  for (i = 0; i < options.length; i++) if (norm_(options[i]) === v) return options[i];
+  for (i = 0; i < options.length; i++) if (stem_(options[i]) === stem_(value)) return options[i];
+  for (i = 0; i < options.length; i++) {
+    var o = norm_(options[i]);
+    if (o.length >= 4 && (v.indexOf(o) === 0 || o.indexOf(v) === 0)) return options[i];
+  }
+  return '';
+}
+
+// Holat: Completed / Canceled / Partial → ro'yxatdagi ma'nodoshi (inglizcha, o'zbekcha yoki ruscha).
+var STATUS_WORDS = {
+  completed: ['complet', 'complat', 'done', 'finish', 'bajarildi', 'bajarilgan', 'tugadi', 'tugagan', 'yakun', 'tayyor', 'выполн', 'заверш', 'готов'],
+  canceled: ['cancel', 'bekor', 'otmen', 'отмен', 'refund', 'qaytar'],
+  // Qisman bajarilgan (qolgani qaytarilgan) ro'yxatda alohida variant bo'lmasa "Cancel" bo'ladi.
+  partial: ['partial', 'qisman', 'chala', 'частич', 'cancel', 'bekor', 'отмен'],
+};
+function pickStatus_(value, options) {
+  var exact = pick_(value, options);
+  if (exact) return exact;
+  var words = STATUS_WORDS[norm_(value)] || [];
+  for (var i = 0; i < options.length; i++) {
+    var o = String(options[i]).toLowerCase().replace(/[^a-z0-9а-яё]/g, '');
+    for (var w = 0; w < words.length; w++) if (o.indexOf(words[w]) >= 0) return options[i];
+  }
+  return '';
+}
+
+// Tekshiruv: har ustunning sarlavhasi, qoidasi (dropdown / sana / belgilash), turi va dropdown variantlari.
+// Server kalit bilan { check: true } yuborsa qaytadi; Apps Script'da checkSetup → Run jurnalga chiqaradi.
+function checkSetup() {
+  describe_().forEach(function (c) { Logger.log(JSON.stringify(c)); });
+}
+
+function describe_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet() || SpreadsheetApp.openById(SPREADSHEET_ID);
+  var sh = ss.getSheetByName(SHEET_NAME);
+  var heads = sh.getRange(HEADER_ROW, 1, 1, 10).getValues()[0];
+  var rules = sh.getRange(FIRST_ROW, 1, 1, 10).getDataValidations()[0];
+  var data = sh.getRange(FIRST_ROW, 1, Math.max(1, sh.getLastRow() - FIRST_ROW + 1), 10).getValues();
+  var kinds = kindsOf_(rules, data);
+  return heads.map(function (h, c) {
+    return { col: c + 1, head: String(h), rule: rules[c] ? String(rules[c].getCriteriaType()) : null, kind: kinds[c], options: optionsOf_(rules[c]) };
+  });
+}
+
+// Kalitlari berilgan qatorlarni tozalaydi (A–J qiymatlari va metadata; format va dropdown qoladi).
+function removeRows_(keys) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet() || SpreadsheetApp.openById(SPREADSHEET_ID);
+  var sh = ss.getSheetByName(SHEET_NAME);
+  var removed = [];
+  sh.createDeveloperMetadataFinder().withKey(META_KEY).find().forEach(function (m) {
+    if (keys.indexOf(m.getValue()) < 0) return;
+    var row = m.getLocation().getRow().getRow();
+    sh.getRange(row, 1, 1, 10).clearContent();
+    removed.push(m.getValue());
+    m.remove();
+  });
+  return removed;
+}
+
+// Matn ustunida sana / son ko'rinishidagi qiymat Sheets o'zi o'girmasligi uchun matn bo'lib yoziladi ("2000+", "1 439").
+function text_(v) {
+  v = v == null ? '' : String(v);
+  return v && /^[0-9.,\s+-]+$/.test(v) ? "'" + v : v;
+}
+
+function firstEmptyRow_(data, taken) {
+  for (var i = 0; i < data.length; i++) {
+    if (taken[FIRST_ROW + i]) continue;
+    var empty = true;
+    for (var c = 0; c < 10; c++) if (String(data[i][c] || '').trim()) { empty = false; break; }
+    if (empty) return FIRST_ROW + i;
+  }
+  var n = FIRST_ROW + data.length;
+  while (taken[n]) n++;
+  return n;
 }
 
 function norm_(s) {
@@ -144,8 +263,9 @@ function shortcode_(url) {
   return m ? m[1] : '';
 }
 
-function projectFinder_(ss, ownData) {
+function projectFinder_(ss, ownData, projectOptions) {
   var projects = {};
+  projectOptions.forEach(function (p) { if (norm_(p).length >= 3) projects[p] = norm_(p); });
   Object.keys(PROJECT_SOURCES).forEach(function (name) {
     var sh = ss.getSheetByName(name);
     if (!sh || sh.getLastRow() < 1) return;

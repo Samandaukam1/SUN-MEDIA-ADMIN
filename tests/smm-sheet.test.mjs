@@ -27,8 +27,11 @@ test('formats like the sheet: Tashkent dates, grouped counts, so‘m', () => {
   assert.equal(sheetCount('1439'), '1 439');
   assert.equal(sheetCount('439'), '439');
   assert.equal(sheetCount('n/a'), '');
-  assert.equal(sheetSom('13305.90'), '13 305,90 so‘m');
-  assert.equal(sheetSom('75.0000'), '75 so‘m');
+  assert.equal(sheetSom('13245'), '13 300');
+  assert.equal(sheetSom('13305.90'), '13 400');
+  assert.equal(sheetSom('13300.00'), '13 300');
+  assert.equal(sheetSom('75.0000'), '100');
+  assert.equal(sheetSom('0'), '0');
   assert.equal(sheetSom(null), '');
   assert.equal(sumDec(['10.5', '0.25', '3']), '13.75');
 });
@@ -39,6 +42,8 @@ test('type from the service name', () => {
   assert.equal(sheetType('Instagram Story Views'), 'Story Views');
   assert.equal(sheetType('Instagram Likes | Fast'), 'Likes');
   assert.equal(sheetType('Custom Comments'), 'Comments');
+  assert.equal(sheetType('Instagram Reposts'), 'Repost');
+  assert.equal(sheetType('Instagram Shares'), 'Shares');
   assert.equal(sheetType('Something', 'Instagram Saves'), 'Saves');
   assert.equal(sheetType('Unknown thing'), '');
 });
@@ -59,12 +64,12 @@ test('a plain order row', () => {
   const r = orderRow(order(), null);
   assert.deepEqual(
     { ...r, service: undefined },
-    { key: 'o:11111111-1111-1111-1111-111111111111', date: '05.12.2026', active: '05.12.2026', until: '', type: 'Follower', start: '1 439', done: '', waiting: '2000+', som: '13 305,90 so‘m', url: 'https://www.instagram.com/sunmediauz/', username: 'sunmediauz', service: undefined },
+    { key: 'o:11111111-1111-1111-1111-111111111111', date: '05.12.2026', active: '05.12.2026', until: '', type: 'Follower', start: '1 439', done: '', waiting: '2000+', som: '13 400', url: 'https://www.instagram.com/sunmediauz/', username: 'sunmediauz', service: undefined },
   );
   const done = orderRow(order({ status: 'Completed', charge: '13300.00', completed_at: '2026-12-09T10:00:00Z' }), null);
   assert.equal(done.done, 'Completed');
   assert.equal(done.until, '09.12.2026');
-  assert.equal(done.som, '13 300 so‘m');
+  assert.equal(done.som, '13 300');
   assert.notEqual(rowFingerprint(r), rowFingerprint(done));
 });
 
@@ -92,9 +97,9 @@ test('a plan is one row: total quantity, estimate until all charged, end = last 
   assert.equal(r.waiting, '2000+');
   assert.equal(r.start, '1 439');
   assert.equal(r.until, '10.12.2026');
-  assert.equal(r.som, '13 305,90 so‘m');
+  assert.equal(r.som, '13 400');
   assert.equal(r.done, '');
   const finished = planRow({ ...plan, status: 'completed' }, parts.map((p) => ({ ...p, status: 'Completed', charge: '6650', completed_at: '2026-12-10T09:00:00Z' })), null);
   assert.equal(finished.done, 'Completed');
-  assert.equal(finished.som, '13 300 so‘m');
+  assert.equal(finished.som, '13 300');
 });

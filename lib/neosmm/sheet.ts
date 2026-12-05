@@ -5,7 +5,7 @@
  * stays empty in the sheet.
  */
 
-import { type Dec, decText, formatSom, parseDec } from './decimal';
+import { type Dec, decText, parseDec } from './decimal';
 import { isFinal } from './catalog';
 import { parseTarget } from './targets';
 
@@ -65,9 +65,14 @@ export function sheetDate(iso: string | null | undefined): string {
   return `${g('day')}.${g('month')}.${g('year')}`;
 }
 
-/** "13305.9" → "13 305,90 so‘m", "75" → "75 so‘m" (as the Smm Api shows money); '' for no amount. */
+/** SO'M: rounded UP to the next hundred, no unit — "13245" → "13 300", "13305.9" → "13 400", "75" → "100"; '' for none. */
 export function sheetSom(amount: string | null | undefined): string {
-  return parseDec(amount) ? formatSom(amount).replace(/[\u00a0\u202f]/g, ' ') : '';
+  const d = parseDec(amount);
+  if (!d) return '';
+  const step = 100n * 10n ** BigInt(d.s);
+  let q = d.n / step;
+  if (d.n > 0n && d.n % step !== 0n) q += 1n;
+  return (q * 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 }
 
 /** Exact sum of provider amounts. */
@@ -92,7 +97,8 @@ const TYPES: [RegExp, string][] = [
   [/comment|izoh/i, 'Comments'],
   [/like|layk|heart/i, 'Likes'],
   [/save|saqla/i, 'Saves'],
-  [/share|repost|ulash/i, 'Shares'],
+  [/repost/i, 'Repost'],
+  [/share|ulash/i, 'Shares'],
   [/reach|impression|qamrov/i, 'Reach'],
   [/view|play|ko.?rish|prosmotr/i, 'Views'],
 ];

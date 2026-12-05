@@ -312,7 +312,9 @@ export async function recordTarget(target: string, info: TargetInfo, profileId: 
     target: target.slice(0, 500),
     kind: info.kind,
     username: info.username,
-    profile_id: profileId,
+    // A post's account is always the owner's explicit choice (the picker is required), "Akkauntsiz" included; for other
+    // targets an order without an account leaves the remembered one alone.
+    ...(profileId || info.kind === 'post' ? { profile_id: profileId } : {}),
     last_used_at: new Date().toISOString(),
     hidden_at: null,
   };

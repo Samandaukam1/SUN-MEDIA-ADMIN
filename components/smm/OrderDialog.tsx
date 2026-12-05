@@ -1,14 +1,13 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
-import { Checkbox, SelectInput, TextArea, TextInput } from '@/components/ui/Inputs';
+import { Checkbox, TextArea, TextInput } from '@/components/ui/Inputs';
 import { Notice } from '@/components/ui/Notice';
 import { smmPlace, smmReview, type OrderInput, type Review } from '@/lib/actions/smm';
-import { smmProfileList } from '@/lib/actions/smm-plans';
 import { adapterOf, lines, platformOf, SPLITTABLE, SUBSCRIPTION_COST, UNSUPPORTED_TYPE, type DonatProduct, type Gift, type Service } from '@/lib/neosmm/catalog';
 import { formatSom } from '@/lib/neosmm/decimal';
 import type { HealthRow } from '@/lib/neosmm/health';
@@ -16,6 +15,7 @@ import type { Balance } from '@/lib/neosmm/server';
 import { parseTarget } from '@/lib/neosmm/targets';
 import { formatShortDateTime } from '@/lib/time';
 
+import { ACCOUNT_REQUIRED, AccountPicker, accountId, accountMissing } from './AccountPicker';
 import { TargetField } from './bits';
 import { ServiceHealthPanel } from './ServiceHealthPanel';
 import { SplitPlanner } from './SplitPlanner';
@@ -46,7 +46,6 @@ export function OrderDialog({
   onClose: () => void;
 }) {
   const [mode, setMode] = useState<'single' | 'split'>('single');
-  const [profiles, setProfiles] = useState<{ id: string; username: string; display_name: string | null }[] | null>(null);
   const [f, setF] = useState<Record<string, string>>({});
   const [drip, setDrip] = useState(false);
   const [acceptUnverified, setAcceptUnverified] = useState(false);
@@ -66,12 +65,11 @@ export function OrderDialog({
   const linkInfo = target.kind === 'smm' ? parseTarget(f.link ?? '', platform) : null;
   const isPost = linkInfo?.platform === 'Instagram' && linkInfo.kind === 'post';
 
-  // A post / reels link: its profile card only by the owner's explicit choice.
-  useEffect(() => {
-    if (!isPost || profiles) return;
-    smmProfileList().then(setProfiles, () => setProfiles([]));
-  }, [isPost, profiles]);
-  const profileId = isPost && f.profileId ? f.profileId : null;
+  // A post / reels link never names its profile: the owner picks the account (the sheet's PROJECT comes from it).
+  // An automatic pick made for another link is no choice for this one (until the picker picks again).
+  const staleAuto = !!f.profileAuto && f.profileAuto !== linkInfo?.key;
+  const profileId = isPost && !staleAuto ? accountId(f.profileId ?? '') : null;
+  const needAccount = target.kind === 'smm' && isPost && (staleAuto || accountMissing(f.profileId ?? ''));
 
   const input = (unverifiedOk = acceptUnverified): OrderInput =>
     target.kind === 'smm'
@@ -94,6 +92,10 @@ export function OrderDialog({
         : { kind: 'donat', id, fields: Object.fromEntries(target.product.requires.map((k) => [k, f[k] ?? ''])), acceptUnverified: unverifiedOk };
 
   const doReview = async (unverifiedOk = acceptUnverified) => {
+    if (needAccount) {
+      setError(ACCOUNT_REQUIRED);
+      return;
+    }
     setBusy('review');
     setError(null);
     setNotice(null);
@@ -110,6 +112,11 @@ export function OrderDialog({
 
   const place = async () => {
     if (!review || busy) return;
+    if (needAccount) {
+      setReview(null);
+      setError(ACCOUNT_REQUIRED);
+      return;
+    }
     setBusy('place');
     setError(null);
     try {
@@ -142,15 +149,15 @@ export function OrderDialog({
           </p>
         ) : null}
         {isPost ? (
-          <SelectInput label="Profil kartasi (ixtiyoriy)" value={f.profileId ?? ''} onChange={set('profileId')}>
-            <option value="">Bog‘lamaslik</option>
-            {(profiles ?? []).map((p) => (
-              <option key={p.id} value={p.id}>
-                @{p.username}
-                {p.display_name ? ` — ${p.display_name}` : ''}
-              </option>
-            ))}
-          </SelectInput>
+          <AccountPicker
+            targetKey={linkInfo.key}
+            value={f.profileId ?? ''}
+            autoFor={f.profileAuto || null}
+            onChange={(v, auto) => {
+              setError(null);
+              setF((x) => ({ ...x, profileId: v, profileAuto: auto ?? '' }));
+            }}
+          />
         ) : null}
       </div>
     ) : null;
@@ -254,6 +261,7 @@ export function OrderDialog({
             service={target.service}
             link={f.link ?? ''}
             profileId={profileId}
+            reviewBlock={needAccount ? ACCOUNT_REQUIRED : null}
             targetField={targetInput}
             defaultSplit
             initial={{

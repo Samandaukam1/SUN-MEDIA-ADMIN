@@ -7,9 +7,11 @@ import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
 import { Notice } from '@/components/ui/Notice';
 import { smmServiceInfo } from '@/lib/actions/smm-plans';
-import type { Service } from '@/lib/neosmm/catalog';
+import { platformOf, type Service } from '@/lib/neosmm/catalog';
 import { formatSom } from '@/lib/neosmm/decimal';
+import { parseTarget } from '@/lib/neosmm/targets';
 
+import { ACCOUNT_REQUIRED, AccountPicker, accountId, accountMissing } from './AccountPicker';
 import { SplitPlanner } from './SplitPlanner';
 
 /** What a repeat starts from: a saved service, a plan or an order (service + target + its extras + last amounts). */
@@ -31,6 +33,8 @@ type Info = { service: Service; health: { label: string; reason: string | null; 
 export function RepeatDialog({ source, onClose, onDone }: { source: RepeatSource; onClose: () => void; onDone?: () => void }) {
   const [info, setInfo] = useState<Info | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The account a post / reels repeat goes out with: the one it had (changeable here), or asked for if it had none.
+  const [account, setAccount] = useState<{ value: string; autoFor: string | null }>({ value: source.profileId ?? '', autoFor: null });
 
   useEffect(() => {
     let live = true;
@@ -42,6 +46,9 @@ export function RepeatDialog({ source, onClose, onDone }: { source: RepeatSource
       live = false;
     };
   }, [source.serviceId]);
+
+  const link = info ? parseTarget(source.target, platformOf(info.service)) : null;
+  const askAccount = link?.platform === 'Instagram' && link.kind === 'post' ? link : null;
 
   return (
     <Dialog open onClose={onClose} title="Qayta yuborish" description={source.title || source.serviceName} size="lg">
@@ -75,8 +82,19 @@ export function RepeatDialog({ source, onClose, onDone }: { source: RepeatSource
           <SplitPlanner
             service={info.service}
             link={source.target}
-            profileId={source.profileId}
-            targetField={null}
+            profileId={askAccount ? accountId(account.value) : source.profileId}
+            reviewBlock={askAccount && accountMissing(account.value) ? ACCOUNT_REQUIRED : null}
+            targetField={
+              askAccount ? (
+                <div className="space-y-3">
+                  <p className="rounded-xl border border-line bg-surface-2 px-3 py-2 text-[13px] break-all">
+                    <span className="text-muted">Havola: </span>
+                    {source.target}
+                  </p>
+                  <AccountPicker targetKey={askAccount.key} value={account.value} autoFor={account.autoFor} onChange={(value, autoFor) => setAccount({ value, autoFor })} />
+                </div>
+              ) : null
+            }
             initial={{ total: source.total, windowHours: source.windowHours, parts: source.parts, extra: source.extra }}
             onClose={onClose}
             onDone={onDone}

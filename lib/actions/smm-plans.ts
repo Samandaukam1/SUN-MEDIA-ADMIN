@@ -24,7 +24,7 @@ import {
   smmOwnerIds,
 } from '@/lib/neosmm/server';
 import { chunkLines, MAX_WINDOW_HOURS, sendingTimes, splitQuantity } from '@/lib/neosmm/split';
-import { parseTarget, queueKey } from '@/lib/neosmm/targets';
+import { instagramHandle, parseTarget, queueKey } from '@/lib/neosmm/targets';
 import { runWorker } from '@/lib/neosmm/worker';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { Json } from '@/types/database';
@@ -544,6 +544,19 @@ export async function smmProfileList() {
   await requireSmmOwner();
   const { data } = await createAdminClient().from('neosmm_profiles').select('id, username, display_name').order('username').limit(300);
   return data ?? [];
+}
+
+/** A new account for the order form's picker, by its Instagram username or profile link (an existing card is reused). */
+export async function smmProfileEnsure(
+  raw: string,
+): Promise<{ ok: true; profile: { id: string; username: string; display_name: string | null } } | { ok: false; message: string }> {
+  const owner = await requireSmmOwner();
+  const username = instagramHandle(String(raw ?? ''));
+  if (!username) return { ok: false, message: 'Instagram username noto‘g‘ri: @akkaunt yoki instagram.com/akkaunt (harf, raqam, nuqta, _).' };
+  const id = await ensureProfile(owner, username);
+  if (!id) return { ok: false, message: 'Akkauntni saqlab bo‘lmadi. Qayta urinib ko‘ring.' };
+  const { data } = await createAdminClient().from('neosmm_profiles').select('id, username, display_name').eq('id', id).maybeSingle();
+  return { ok: true, profile: data ?? { id, username, display_name: null } };
 }
 
 // ---------------------------------------------------------------------------------------------------------------

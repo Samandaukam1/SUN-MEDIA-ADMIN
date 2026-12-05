@@ -31,6 +31,7 @@ export function SplitPlanner({
   service,
   link,
   profileId,
+  reviewBlock = null,
   targetField,
   initial,
   defaultSplit = false,
@@ -40,6 +41,8 @@ export function SplitPlanner({
   service: Service;
   link: string;
   profileId: string | null;
+  /** Why the plan cannot be reviewed yet (e.g. no account chosen for a post link); null — nothing missing. */
+  reviewBlock?: string | null;
   /** The editable target input (new order); null — the target is fixed (repeat), shown as text. */
   targetField: React.ReactNode | null;
   initial?: PlanStart;
@@ -89,6 +92,10 @@ export function SplitPlanner({
   });
 
   const doReview = async () => {
+    if (reviewBlock) {
+      setError(reviewBlock);
+      return;
+    }
     setBusy('review');
     setError(null);
     setNotice(null);
@@ -105,6 +112,11 @@ export function SplitPlanner({
 
   const create = async () => {
     if (!review || busy) return;
+    if (reviewBlock) {
+      setReview(null);
+      setError(reviewBlock);
+      return;
+    }
     setBusy('create');
     setError(null);
     try {

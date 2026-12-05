@@ -100,3 +100,20 @@ export function parseTarget(raw: string, platform: string): TargetInfo | null {
 
 /** The queue key: one active order per provider account + service + canonical target. */
 export const queueKey = (serviceId: number, target: TargetInfo) => `neosmm:${serviceId}:${target.key}`.slice(0, 700);
+
+/**
+ * An Instagram account typed by the owner — "@name", "name", "instagram.com/name" or a full profile link — as its
+ * username; null for anything else (a post link, a reserved path like explore / reel, an invalid name).
+ */
+export function instagramHandle(raw: string): string | null {
+  const text = raw.trim().replace(/^@/, '');
+  if (!text || /^((www\.|m\.)?instagram\.com|(www\.)?instagr\.am)\/?$/i.test(text)) return null;
+  let url: string;
+  if (/^https?:\/\//i.test(text)) url = text;
+  else if (/^((www\.|m\.)?instagram\.com|(www\.)?instagr\.am)\//i.test(text)) url = `https://${text}`;
+  // A bare name only: "t.me/x" or "tiktok.com/@x" is another site, not an account called "t.me".
+  else if (/^[A-Za-z0-9._]+\/?$/.test(text) && !/\.(com|org|net|me|am)\/?$/i.test(text)) url = `https://www.instagram.com/${text}`;
+  else return null;
+  const t = parseTarget(url, 'Instagram');
+  return t?.platform === 'Instagram' && t.kind === 'profile' && t.username && /^[a-z0-9._]{1,30}$/.test(t.username) ? t.username : null;
+}

@@ -19,6 +19,7 @@ export type SheetOrder = {
   estimate: string | null;
   charge: string | null;
   status: string | null;
+  start_count: string | null;
   created_at: string;
   accepted_at: string | null;
   completed_at: string | null;
@@ -44,7 +45,6 @@ export type SheetRow = {
   active: string;
   until: string;
   type: string;
-  /** SONI: how many were ordered ("2 000"). The field keeps its old name — the deployed script reads `start`. */
   start: string;
   done: string;
   waiting: string;
@@ -134,7 +134,7 @@ export function orderRow(o: SheetOrder, profileUsername: string | null): SheetRo
     active: sheetDate(o.accepted_at),
     until: done ? sheetDate(o.completed_at) : '',
     type: sheetType(o.item_name, o.item_category),
-    start: sheetCount(o.quantity),
+    start: sheetCount(o.start_count),
     done,
     waiting: o.quantity ? `${o.quantity}+` : '',
     som: sheetSom(o.charge ?? o.estimate),
@@ -159,7 +159,7 @@ export function planRow(p: SheetPlan, orders: SheetOrder[], profileUsername: str
     active: sheetDate(firstAccepted),
     until: sheetDate(done ? (lastDone ?? p.last_due_at) : p.last_due_at),
     type: sheetType(p.service_name, p.service_category),
-    start: sheetCount(p.total_quantity),
+    start: sheetCount(placed[0]?.start_count),
     done,
     waiting: `${p.total_quantity}+`,
     som: sheetSom(som),

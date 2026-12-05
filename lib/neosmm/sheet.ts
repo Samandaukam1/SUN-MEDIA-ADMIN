@@ -153,6 +153,21 @@ export function sheetFinal(o: Pick<SheetOrder, 'start_count' | 'quantity' | 'rem
   return sheetCount(start + delivered);
 }
 
+/**
+ * WAITING while it runs: the count expected at the end — what is there now plus what is still to come ("15+": 10 there,
+ * 5 ordered). Re-checked part by part: the latest part whose start the provider measured already includes every earlier
+ * part, so it is that start plus the plan's total minus what the earlier parts delivered. '' until a start is measured.
+ */
+export function sheetExpected(placed: Pick<SheetOrder, 'start_count' | 'status' | 'quantity' | 'remains'>[], total: number): string {
+  for (let k = placed.length - 1; k >= 0; k--) {
+    const start = sheetStart(placed[k]) ? int(placed[k].start_count) : null;
+    if (start === null) continue;
+    const before = placed.slice(0, k).reduce((sum, o) => sum + Math.max(0, (o.quantity ?? 0) - (int(o.remains) ?? 0)), 0);
+    return `${sheetCount(start + Math.max(0, total - before))}+`;
+  }
+  return '';
+}
+
 const usernameOf = (target: string, known: string | null) => known ?? parseTarget(target, 'Instagram')?.username ?? '';
 
 /** A plain order (not part of a plan). */
@@ -166,8 +181,8 @@ export function orderRow(o: SheetOrder, profileUsername: string | null): SheetRo
     type: sheetType(o.item_name, o.item_category),
     start: sheetStart(o),
     done,
-    // "2000+" while it runs; the final count once it is finished.
-    waiting: (done && sheetFinal(o)) || (o.quantity ? `${o.quantity}+` : ''),
+    // The expected count while it runs ("15+"), the final count once it is finished.
+    waiting: (done && sheetFinal(o)) || (o.quantity ? sheetExpected([o], o.quantity) : ''),
     som: sheetSom(o.charge ?? o.estimate),
     url: o.target,
     username: usernameOf(o.target, profileUsername),
@@ -194,7 +209,7 @@ export function planRow(p: SheetPlan, orders: SheetOrder[], profileUsername: str
     type: sheetType(p.service_name, p.service_category),
     start: sheetStart(placed[0]),
     done,
-    waiting: final || `${p.total_quantity}+`,
+    waiting: final || sheetExpected(placed, p.total_quantity),
     som: sheetSom(som),
     url: p.target,
     username: usernameOf(p.target, profileUsername),

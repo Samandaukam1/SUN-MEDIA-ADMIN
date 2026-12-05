@@ -14,7 +14,7 @@ import { orderRow, planRow, rowFingerprint, type SheetOrder, type SheetRow } fro
 
 const MAX_ROWS_PER_RUN = 50;
 const SCAN_LIMIT = 500;
-const ORDER_COLS = 'id, state, item_name, item_category, target, quantity, estimate, charge, status, start_count, created_at, accepted_at, completed_at, plan_id, profile_id';
+const ORDER_COLS = 'id, state, item_name, item_category, target, quantity, estimate, charge, status, created_at, accepted_at, completed_at, plan_id, profile_id';
 
 export function sheetConfig() {
   const url = process.env.SMM_SHEET_WEBHOOK_URL?.trim() ?? '';

@@ -14,7 +14,6 @@ const order = (o = {}) => ({
   estimate: '13305.90',
   charge: null,
   status: 'In progress',
-  start_count: '1439',
   created_at: '2026-12-04T20:30:00Z', // 05.12 in Tashkent
   accepted_at: '2026-12-04T20:31:00Z',
   completed_at: null,
@@ -64,7 +63,7 @@ test('a plain order row', () => {
   const r = orderRow(order(), null);
   assert.deepEqual(
     { ...r, service: undefined },
-    { key: 'o:11111111-1111-1111-1111-111111111111', date: '05.12.2026', active: '05.12.2026', until: '', type: 'Follower', start: '1 439', done: '', waiting: '2000+', som: '13 400', url: 'https://www.instagram.com/sunmediauz/', username: 'sunmediauz', service: undefined },
+    { key: 'o:11111111-1111-1111-1111-111111111111', date: '05.12.2026', active: '05.12.2026', until: '', type: 'Follower', start: '2 000', done: '', waiting: '2000+', som: '13 400', url: 'https://www.instagram.com/sunmediauz/', username: 'sunmediauz', service: undefined },
   );
   const done = orderRow(order({ status: 'Completed', charge: '13300.00', completed_at: '2026-12-09T10:00:00Z' }), null);
   assert.equal(done.done, 'Completed');
@@ -79,7 +78,7 @@ test('a reel never names its profile; the profile card does', () => {
   assert.equal(orderRow(reel, 'sunmediauz').username, 'sunmediauz');
 });
 
-test('a plan is one row: total quantity, estimate until all charged, end = last part', () => {
+test('a plan is one row: SONI and WAITING = total quantity, estimate until all charged, end = last part', () => {
   const plan = {
     id: '22222222-2222-2222-2222-222222222222',
     service_name: 'Instagram Followers',
@@ -91,11 +90,11 @@ test('a plan is one row: total quantity, estimate until all charged, end = last 
     created_at: '2026-12-04T20:30:00Z',
     last_due_at: '2026-12-10T08:00:00Z',
   };
-  const parts = [order({ id: 'a', quantity: 400, charge: '2661.18', status: 'Completed', start_count: '1439' }), order({ id: 'b', quantity: 400, created_at: '2026-12-06T08:00:00Z', start_count: '1840' })];
+  const parts = [order({ id: 'a', quantity: 400, charge: '2661.18', status: 'Completed' }), order({ id: 'b', quantity: 400, created_at: '2026-12-06T08:00:00Z' })];
   const r = planRow(plan, parts, null);
   assert.equal(r.key, 'p:22222222-2222-2222-2222-222222222222');
   assert.equal(r.waiting, '2000+');
-  assert.equal(r.start, '1 439');
+  assert.equal(r.start, '2 000');
   assert.equal(r.until, '10.12.2026');
   assert.equal(r.som, '13 400');
   assert.equal(r.done, '');

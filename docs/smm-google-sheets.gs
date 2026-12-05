@@ -5,7 +5,8 @@
  * "Claud" varag'iga yozadi yoki mavjud qatorni yangilaydi. Qator kaliti yashirin K ustunida ("SYNC ID") turadi.
  *
  * O'rnatish (bir marta):
- *   1. Sheets → Kengaytmalar (Extensions) → Apps Script → shu kodni to'liq qo'ying → Saqlash.
+ *   1. script.google.com → New project (yoki Sheets → Kengaytmalar → Apps Script) → shu kodni to'liq qo'ying → Saqlash.
+ *      Alohida loyihada SPREADSHEET_ID bo'yicha ochiladi.
  *   2. Chapda ⚙️ Project Settings → Script Properties → Add: SECRET = <serverdagi SMM_SHEET_SECRET bilan bir xil>.
  *   3. Deploy → New deployment → turi "Web app" → Execute as: Me, Who has access: Anyone → Deploy → ruxsat bering.
  *   4. Chiqqan ".../exec" havolani serverga SMM_SHEET_WEBHOOK_URL qilib qo'ying.
@@ -17,6 +18,7 @@
  *   d) shu varaqda avval xuddi shu profil / video qaysi loyihaga yozilgan bo'lsa.
  */
 
+var SPREADSHEET_ID = '1sCfzMd2cK-_TyBB5-_SaBzxb2363IuN9k8nGroyrH5U';
 var SHEET_NAME = 'Claud';
 var HEADER_ROW = 5;
 var FIRST_ROW = 6;
@@ -52,7 +54,7 @@ function json_(o) {
 }
 
 function writeRows_(rows) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ss = SpreadsheetApp.getActiveSpreadsheet() || SpreadsheetApp.openById(SPREADSHEET_ID);
   var sh = ss.getSheetByName(SHEET_NAME);
   if (!sh) throw new Error('"' + SHEET_NAME + '" varag‘i topilmadi');
   ensureKeyColumn_(sh);

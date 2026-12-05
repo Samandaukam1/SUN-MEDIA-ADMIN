@@ -1,0 +1,168 @@
+/**
+ * Smm Api → Google Sheets: one sheet row per order "unit" (pure; unit-tested). A unit is a plain order, or a whole plan
+ * (split or queued) however many parts it has. The row is rebuilt from the database each time and sent only when its
+ * fingerprint changed; the sheet side (Apps Script) upserts it by `key`. Nothing here is guessed: an unknown value
+ * stays empty in the sheet.
+ */
+
+import { type Dec, decText, formatSom, parseDec } from './decimal';
+import { isFinal } from './catalog';
+import { parseTarget } from './targets';
+
+export type SheetOrder = {
+  id: string;
+  state: string;
+  item_name: string;
+  item_category: string | null;
+  target: string;
+  quantity: number | null;
+  estimate: string | null;
+  charge: string | null;
+  status: string | null;
+  start_count: string | null;
+  created_at: string;
+  accepted_at: string | null;
+  completed_at: string | null;
+};
+
+export type SheetPlan = {
+  id: string;
+  service_name: string;
+  service_category: string | null;
+  target: string;
+  total_quantity: number;
+  estimate: string;
+  status: string;
+  created_at: string;
+  /** The planned time of the last part (the plan's end). */
+  last_due_at: string | null;
+};
+
+/** What the Apps Script writes: A..J of the sheet, plus the key and the hints it uses to find the project. */
+export type SheetRow = {
+  key: string;
+  date: string;
+  active: string;
+  until: string;
+  type: string;
+  start: string;
+  done: string;
+  waiting: string;
+  som: string;
+  url: string;
+  username: string;
+  service: string;
+};
+
+const TZ = 'Asia/Tashkent';
+/** "05.12.2026" in Tashkent time; '' for no date. */
+export function sheetDate(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return '';
+  const p = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, day: '2-digit', month: '2-digit', year: 'numeric' }).formatToParts(new Date(t));
+  const g = (k: string) => p.find((x) => x.type === k)?.value ?? '';
+  return `${g('day')}.${g('month')}.${g('year')}`;
+}
+
+/** "13305.9" → "13 305,90 so‘m", "75" → "75 so‘m" (as the Smm Api shows money); '' for no amount. */
+export function sheetSom(amount: string | null | undefined): string {
+  return parseDec(amount) ? formatSom(amount).replace(/[\u00a0\u202f]/g, ' ') : '';
+}
+
+/** Exact sum of provider amounts. */
+export function sumDec(values: string[]): string {
+  const ds = values.map((v) => parseDec(v)).filter((d): d is Dec => !!d);
+  const s = Math.max(0, ...ds.map((d) => d.s));
+  return decText({ n: ds.reduce((acc, d) => acc + d.n * 10n ** BigInt(s - d.s), 0n), s });
+}
+
+/** "1439" → "1 439"; '' for no number. */
+export function sheetCount(v: string | number | null | undefined): string {
+  if (v === null || v === undefined || v === '') return '';
+  const s = String(v).trim();
+  if (!/^\d+$/.test(s)) return '';
+  return s.replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+}
+
+// Order matters: "Story Views" before "Views", "Reel Likes" stays "Likes"…
+const TYPES: [RegExp, string][] = [
+  [/story|stories/i, 'Story Views'],
+  [/follow|subscri|obunachi|members?\b/i, 'Follower'],
+  [/comment|izoh/i, 'Comments'],
+  [/like|layk|heart/i, 'Likes'],
+  [/save|saqla/i, 'Saves'],
+  [/share|repost|ulash/i, 'Shares'],
+  [/reach|impression|qamrov/i, 'Reach'],
+  [/view|play|ko.?rish|prosmotr/i, 'Views'],
+];
+
+/** The sheet's TYPE from the provider's service name (then its category); '' when nothing matches. */
+export function sheetType(name: string, category?: string | null): string {
+  for (const text of [name.split(/\s*[|│]\s*/)[0] ?? name, name, category ?? '']) {
+    for (const [re, label] of TYPES) if (re.test(text)) return label;
+  }
+  return '';
+}
+
+/** COMPLATED: "Completed" / "Canceled" / "Partial" once final; '' while running. */
+export function sheetDone(statuses: (string | null)[], planStatus?: string): string {
+  const k = (s: string | null) => (s ?? '').toLowerCase().replace(/[^a-z]/g, '');
+  const final = statuses.filter((s) => isFinal(s));
+  if (planStatus === 'cancelled') return final.some((s) => k(s) === 'completed' || k(s) === 'partial') ? 'Partial' : 'Canceled';
+  if (planStatus && planStatus !== 'completed') return '';
+  if (!statuses.length || final.length < statuses.length) return '';
+  if (final.every((s) => k(s) === 'completed')) return 'Completed';
+  if (final.every((s) => ['canceled', 'cancelled', 'refunded', 'failed'].includes(k(s)))) return 'Canceled';
+  return 'Partial';
+}
+
+const usernameOf = (target: string, known: string | null) => known ?? parseTarget(target, 'Instagram')?.username ?? '';
+
+/** A plain order (not part of a plan). */
+export function orderRow(o: SheetOrder, profileUsername: string | null): SheetRow {
+  const done = sheetDone([o.status]);
+  return {
+    key: `o:${o.id}`,
+    date: sheetDate(o.created_at),
+    active: sheetDate(o.accepted_at),
+    until: done ? sheetDate(o.completed_at) : '',
+    type: sheetType(o.item_name, o.item_category),
+    start: sheetCount(o.start_count),
+    done,
+    waiting: o.quantity ? `${o.quantity}+` : '',
+    som: sheetSom(o.charge ?? o.estimate),
+    url: o.target,
+    username: usernameOf(o.target, profileUsername),
+    service: o.item_name,
+  };
+}
+
+/** A plan with the orders its sent parts became. SO'M: the actual charges, plus the estimate of parts not sent yet. */
+export function planRow(p: SheetPlan, orders: SheetOrder[], profileUsername: string | null): SheetRow {
+  const placed = orders.filter((o) => o.state === 'accepted').sort((a, b) => a.created_at.localeCompare(b.created_at));
+  const firstAccepted = placed.map((o) => o.accepted_at).filter(Boolean).sort()[0] ?? null;
+  const allCharged = placed.length > 0 && placed.every((o) => o.charge) && (p.status === 'completed' || p.status === 'cancelled');
+  let som = p.estimate;
+  if (allCharged) som = sumDec(placed.map((o) => o.charge!));
+  const done = sheetDone(placed.map((o) => o.status), p.status);
+  const lastDone = placed.map((o) => o.completed_at).filter(Boolean).sort().pop() ?? null;
+  return {
+    key: `p:${p.id}`,
+    date: sheetDate(p.created_at),
+    active: sheetDate(firstAccepted),
+    until: sheetDate(done ? (lastDone ?? p.last_due_at) : p.last_due_at),
+    type: sheetType(p.service_name, p.service_category),
+    start: sheetCount(placed[0]?.start_count),
+    done,
+    waiting: `${p.total_quantity}+`,
+    som: sheetSom(som),
+    url: p.target,
+    username: usernameOf(p.target, profileUsername),
+    service: p.service_name,
+  };
+}
+
+/** Stable text of a row: a changed fingerprint is what makes it go to the sheet again. */
+export const rowFingerprint = (r: SheetRow) =>
+  [r.date, r.active, r.until, r.type, r.start, r.done, r.waiting, r.som, r.url, r.username, r.service].join('\u001f');

@@ -9,6 +9,7 @@ import { decCmp, parseDec } from './decimal';
 import { healthOf, type ErrorKind } from './health';
 import { adoptOpenOrders, loadBalance, loadCatalog, loadHealth, neosmm, orderStore, ownerActive, refreshStatuses, smmConfig, type Balance, type Catalog } from './server';
 import { runPool } from './schedule';
+import { syncSheet } from './sheet-sync';
 import { sendClaimed } from './submit';
 
 /**
@@ -21,7 +22,7 @@ import { sendClaimed } from './submit';
  * An unclear result is never resent by itself.
  */
 
-export type WorkerReport = { recovered: number; adopted: number; checked: number; sent: number; paused: number; waiting: number; profiles: number; skipped?: string };
+export type WorkerReport = { recovered: number; adopted: number; checked: number; sent: number; paused: number; waiting: number; profiles: number; sheet?: number; skipped?: string };
 
 const STATUS_STALE_MS = 150_000;
 const MAX_SENDS_PER_RUN = 12;
@@ -47,6 +48,8 @@ export async function runWorker({ planId = null, deadlineMs = 25_000 }: { planId
     report.checked = (await refreshStatuses(STATUS_STALE_MS)).checked;
     // Connected Instagram profiles due for their hourly reading (independent of NeoSMM; a failure there is recorded per card).
     report.profiles = await syncDue().catch(() => 0);
+    // New and changed orders into the owner's Google Sheet (no-op until configured; a failure is recorded, retried next run).
+    report.sheet = (await syncSheet().catch(() => ({ sent: 0 }))).sent;
   }
 
   const { data: claimed, error } = await db.rpc('neosmm_claim_parts', { p_limit: MAX_SENDS_PER_RUN, p_lease_seconds: 120, p_plan: planId ?? undefined });

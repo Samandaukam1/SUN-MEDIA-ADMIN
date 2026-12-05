@@ -6257,6 +6257,48 @@ export type Database = {
           },
         ]
       }
+      neosmm_sheet_rows: {
+        Row: {
+          fingerprint: string
+          key: string
+          synced_at: string
+        }
+        Insert: {
+          fingerprint: string
+          key: string
+          synced_at?: string
+        }
+        Update: {
+          fingerprint?: string
+          key?: string
+          synced_at?: string
+        }
+        Relationships: []
+      }
+      neosmm_sheet_state: {
+        Row: {
+          id: boolean
+          last_error: string | null
+          last_error_at: string | null
+          last_ok_at: string | null
+          since: string
+        }
+        Insert: {
+          id?: boolean
+          last_error?: string | null
+          last_error_at?: string | null
+          last_ok_at?: string | null
+          since?: string
+        }
+        Update: {
+          id?: boolean
+          last_error?: string | null
+          last_error_at?: string | null
+          last_ok_at?: string | null
+          since?: string
+        }
+        Relationships: []
+      }
       neosmm_service_health: {
         Row: {
           blocked_at: string | null

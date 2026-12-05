@@ -1,0 +1,100 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+await import('./integration/hooks.mjs');
+const { sheetDate, sheetSom, sheetCount, sheetType, sheetDone, orderRow, planRow, rowFingerprint, sumDec } = await import('../lib/neosmm/sheet.ts');
+
+const order = (o = {}) => ({
+  id: '11111111-1111-1111-1111-111111111111',
+  state: 'accepted',
+  item_name: 'Instagram Followers | Real | Refill 30D',
+  item_category: 'Instagram Followers',
+  target: 'https://www.instagram.com/sunmediauz/',
+  quantity: 2000,
+  estimate: '13305.90',
+  charge: null,
+  status: 'In progress',
+  start_count: '1439',
+  created_at: '2026-12-04T20:30:00Z', // 05.12 in Tashkent
+  accepted_at: '2026-12-04T20:31:00Z',
+  completed_at: null,
+  ...o,
+});
+
+test('formats like the sheet: Tashkent dates, grouped counts, so‘m', () => {
+  assert.equal(sheetDate('2026-12-04T20:30:00Z'), '05.12.2026');
+  assert.equal(sheetDate(null), '');
+  assert.equal(sheetCount('1439'), '1 439');
+  assert.equal(sheetCount('439'), '439');
+  assert.equal(sheetCount('n/a'), '');
+  assert.equal(sheetSom('13305.90'), '13 305,90 so‘m');
+  assert.equal(sheetSom('75.0000'), '75 so‘m');
+  assert.equal(sheetSom(null), '');
+  assert.equal(sumDec(['10.5', '0.25', '3']), '13.75');
+});
+
+test('type from the service name', () => {
+  assert.equal(sheetType('Instagram Followers | Real'), 'Follower');
+  assert.equal(sheetType('Instagram Reel Views | Max 10M'), 'Views');
+  assert.equal(sheetType('Instagram Story Views'), 'Story Views');
+  assert.equal(sheetType('Instagram Likes | Fast'), 'Likes');
+  assert.equal(sheetType('Custom Comments'), 'Comments');
+  assert.equal(sheetType('Something', 'Instagram Saves'), 'Saves');
+  assert.equal(sheetType('Unknown thing'), '');
+});
+
+test('COMPLATED only when final', () => {
+  assert.equal(sheetDone(['In progress']), '');
+  assert.equal(sheetDone(['Completed']), 'Completed');
+  assert.equal(sheetDone(['Canceled']), 'Canceled');
+  assert.equal(sheetDone(['Partial']), 'Partial');
+  assert.equal(sheetDone(['Completed', 'Pending'], 'completed'), '');
+  assert.equal(sheetDone(['Completed', 'Completed'], 'completed'), 'Completed');
+  assert.equal(sheetDone(['Completed', 'Pending'], 'active'), '');
+  assert.equal(sheetDone([], 'cancelled'), 'Canceled');
+  assert.equal(sheetDone(['Completed'], 'cancelled'), 'Partial');
+});
+
+test('a plain order row', () => {
+  const r = orderRow(order(), null);
+  assert.deepEqual(
+    { ...r, service: undefined },
+    { key: 'o:11111111-1111-1111-1111-111111111111', date: '05.12.2026', active: '05.12.2026', until: '', type: 'Follower', start: '1 439', done: '', waiting: '2000+', som: '13 305,90 so‘m', url: 'https://www.instagram.com/sunmediauz/', username: 'sunmediauz', service: undefined },
+  );
+  const done = orderRow(order({ status: 'Completed', charge: '13300.00', completed_at: '2026-12-09T10:00:00Z' }), null);
+  assert.equal(done.done, 'Completed');
+  assert.equal(done.until, '09.12.2026');
+  assert.equal(done.som, '13 300 so‘m');
+  assert.notEqual(rowFingerprint(r), rowFingerprint(done));
+});
+
+test('a reel never names its profile; the profile card does', () => {
+  const reel = order({ target: 'https://www.instagram.com/reel/DfpkuYVI9BH/?hvrq=x', item_name: 'Instagram Views' });
+  assert.equal(orderRow(reel, null).username, '');
+  assert.equal(orderRow(reel, 'sunmediauz').username, 'sunmediauz');
+});
+
+test('a plan is one row: total quantity, estimate until all charged, end = last part', () => {
+  const plan = {
+    id: '22222222-2222-2222-2222-222222222222',
+    service_name: 'Instagram Followers',
+    service_category: null,
+    target: 'https://www.instagram.com/sunmediauz/',
+    total_quantity: 2000,
+    estimate: '13305.90',
+    status: 'active',
+    created_at: '2026-12-04T20:30:00Z',
+    last_due_at: '2026-12-10T08:00:00Z',
+  };
+  const parts = [order({ id: 'a', quantity: 400, charge: '2661.18', status: 'Completed', start_count: '1439' }), order({ id: 'b', quantity: 400, created_at: '2026-12-06T08:00:00Z', start_count: '1840' })];
+  const r = planRow(plan, parts, null);
+  assert.equal(r.key, 'p:22222222-2222-2222-2222-222222222222');
+  assert.equal(r.waiting, '2000+');
+  assert.equal(r.start, '1 439');
+  assert.equal(r.until, '10.12.2026');
+  assert.equal(r.som, '13 305,90 so‘m');
+  assert.equal(r.done, '');
+  const finished = planRow({ ...plan, status: 'completed' }, parts.map((p) => ({ ...p, status: 'Completed', charge: '6650', completed_at: '2026-12-10T09:00:00Z' })), null);
+  assert.equal(finished.done, 'Completed');
+  assert.equal(finished.som, '13 300 so‘m');
+});

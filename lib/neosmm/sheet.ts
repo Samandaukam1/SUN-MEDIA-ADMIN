@@ -123,6 +123,17 @@ export function sheetDone(statuses: (string | null)[], planStatus?: string): str
   return 'Partial';
 }
 
+/**
+ * SONI: the count before the boost (e.g. the reel's views), as the provider measured it. While the order still waits the
+ * provider reports 0 — not measured yet, so it stays empty and is filled once the provider starts the order.
+ */
+export function sheetStart(o: Pick<SheetOrder, 'start_count' | 'status'> | undefined): string {
+  if (!o) return '';
+  const waiting = !o.status || /^pending$/i.test(o.status.trim());
+  if (waiting && /^0*$/.test((o.start_count ?? '').trim())) return '';
+  return sheetCount(o.start_count);
+}
+
 const usernameOf = (target: string, known: string | null) => known ?? parseTarget(target, 'Instagram')?.username ?? '';
 
 /** A plain order (not part of a plan). */
@@ -134,7 +145,7 @@ export function orderRow(o: SheetOrder, profileUsername: string | null): SheetRo
     active: sheetDate(o.accepted_at),
     until: done ? sheetDate(o.completed_at) : '',
     type: sheetType(o.item_name, o.item_category),
-    start: sheetCount(o.start_count),
+    start: sheetStart(o),
     done,
     waiting: o.quantity ? `${o.quantity}+` : '',
     som: sheetSom(o.charge ?? o.estimate),
@@ -159,7 +170,7 @@ export function planRow(p: SheetPlan, orders: SheetOrder[], profileUsername: str
     active: sheetDate(firstAccepted),
     until: sheetDate(done ? (lastDone ?? p.last_due_at) : p.last_due_at),
     type: sheetType(p.service_name, p.service_category),
-    start: sheetCount(placed[0]?.start_count),
+    start: sheetStart(placed[0]),
     done,
     waiting: `${p.total_quantity}+`,
     som: sheetSom(som),

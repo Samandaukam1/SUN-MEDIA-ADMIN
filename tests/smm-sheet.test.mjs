@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 await import('./integration/hooks.mjs');
-const { sheetDate, sheetSom, sheetCount, sheetType, sheetDone, orderRow, planRow, rowFingerprint, sumDec } = await import('../lib/neosmm/sheet.ts');
+const { sheetStart, sheetDate, sheetSom, sheetCount, sheetType, sheetDone, orderRow, planRow, rowFingerprint, sumDec } = await import('../lib/neosmm/sheet.ts');
 
 const order = (o = {}) => ({
   id: '11111111-1111-1111-1111-111111111111',
@@ -34,6 +34,15 @@ test('formats like the sheet: Tashkent dates, grouped counts, so‘m', () => {
   assert.equal(sheetSom('0'), '0');
   assert.equal(sheetSom(null), '');
   assert.equal(sumDec(['10.5', '0.25', '3']), '13.75');
+});
+
+test('SONI = count before the boost; a waiting order\'s 0 is not measured yet', () => {
+  assert.equal(sheetStart({ start_count: '1439', status: 'In progress' }), '1 439');
+  assert.equal(sheetStart({ start_count: '0', status: 'Pending' }), '');
+  assert.equal(sheetStart({ start_count: '0', status: null }), '');
+  assert.equal(sheetStart({ start_count: '0', status: 'In progress' }), '0');
+  assert.equal(sheetStart({ start_count: '25', status: 'Pending' }), '25');
+  assert.equal(sheetStart(undefined), '');
 });
 
 test('type from the service name', () => {

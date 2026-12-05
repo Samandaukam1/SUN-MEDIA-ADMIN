@@ -105,6 +105,11 @@ test('provider errors in Uzbek; statuses translated, only Completed is “Bajari
   assert.equal(catalog.statusLabel('Something new').label, 'Something new');
   assert.equal(catalog.isFinal('Pending'), false);
   assert.equal(catalog.isFinal('failed'), true);
+  // The status query must leave out finished orders however the provider spells them, and keep empty and open ones.
+  const f = catalog.notFinalFilter('status');
+  assert.match(f, /^status\.is\.null,status\.not\.in\.\(/);
+  for (const w of ['Completed', 'completed', 'COMPLETED', 'Canceled', 'Cancelled', 'Partial', 'Refunded', 'Failed']) assert.ok(f.includes(`,${w},`) || f.includes(`(${w},`) || f.includes(`,${w})`), w);
+  for (const w of ['Pending', 'In progress', 'Processing']) assert.ok(!f.includes(w), w);
   assert.equal(catalog.checkTelegramUsername('@sun_media'), null);
   assert.notEqual(catalog.checkTelegramUsername('ab'), null);
 });

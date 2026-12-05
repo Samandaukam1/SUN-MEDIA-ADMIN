@@ -6,7 +6,7 @@ import { getSessionContext } from '@/lib/auth';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { Database, Json } from '@/types/database';
 
-import { isFinal, normalizeDonat, normalizeGifts, normalizeServices, platformOf, toInt, type DonatProduct, type Gift, type Service } from './catalog';
+import { isFinal, normalizeDonat, notFinalFilter, normalizeGifts, normalizeServices, platformOf, toInt, type DonatProduct, type Gift, type Service } from './catalog';
 import { decText, parseDec } from './decimal';
 import type { HealthRow } from './health';
 import { parseOwnerIds } from './owners';
@@ -188,14 +188,19 @@ export async function refreshStatuses(staleMs = 0): Promise<{ checked: number; f
   const db = createAdminClient();
   const owners = smmOwnerIds();
   if (!owners.length) return { checked: 0, failed: 0 };
-  const { data: open } = await db
-    .from('neosmm_orders')
-    .select('id, kind, provider_order_id, status, refill_id, refill_status, checked_at, refill_checked_at')
-    .in('owner_id', owners)
-    .eq('state', 'accepted')
-    .not('provider_order_id', 'is', null)
-    .order('checked_at', { ascending: true, nullsFirst: true })
-    .limit(500);
+  // Only unfinished orders and refills are read. A finished order is never checked again, so when finished ones were
+  // read too, the oldest-checked of them filled the limit and the open orders (checked last) fell out of it for good.
+  const accepted = () =>
+    db
+      .from('neosmm_orders')
+      .select('id, kind, provider_order_id, status, refill_id, refill_status, checked_at, refill_checked_at')
+      .in('owner_id', owners)
+      .eq('state', 'accepted')
+      .not('provider_order_id', 'is', null);
+  const [{ data: open }, { data: refills }] = await Promise.all([
+    accepted().or(notFinalFilter('status')).order('checked_at', { ascending: true, nullsFirst: true }).limit(500),
+    accepted().not('refill_id', 'is', null).or(notFinalFilter('refill_status')).order('refill_checked_at', { ascending: true, nullsFirst: true }).limit(100),
+  ]);
   const stale = (at: string | null) => !staleMs || !at || Date.now() - Date.parse(at) >= staleMs;
   const rows = open ?? [];
   let checked = 0;
@@ -234,7 +239,7 @@ export async function refreshStatuses(staleMs = 0): Promise<{ checked: number; f
     if (res.ok && res.data && typeof res.data === 'object') await save(r.id, statusPatch(res.data as Record<string, unknown>));
     else failed++;
   }
-  for (const r of rows.filter((x) => x.refill_id && !isFinal(x.refill_status) && stale(x.refill_checked_at)).slice(0, 25)) {
+  for (const r of (refills ?? []).filter((x) => x.refill_id && !isFinal(x.refill_status) && stale(x.refill_checked_at)).slice(0, 25)) {
     const res = await neosmm({ action: 'refill_status', refill: String(r.refill_id) });
     const now = new Date().toISOString();
     if (res.ok && res.data && typeof res.data === 'object') {

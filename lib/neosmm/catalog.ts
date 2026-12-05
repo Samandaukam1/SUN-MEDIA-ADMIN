@@ -371,6 +371,14 @@ export function statusLabel(raw: string | null | undefined) {
   return STATUS[key(raw)] ?? { label: raw, tone: 'neutral' as const };
 }
 export const isFinal = (raw: string | null | undefined) => FINAL.has(key(raw));
+/**
+ * PostgREST `or` filter: `col` is empty or not a final status, as the provider spells it ("Completed", "completed",
+ * "COMPLETED"…). Finished orders are never checked again, so a query that reads them fills its limit with them.
+ */
+export function notFinalFilter(col: string): string {
+  const spellings = [...FINAL].flatMap((w) => [w, w[0]!.toUpperCase() + w.slice(1), w.toUpperCase()]);
+  return `${col}.is.null,${col}.not.in.(${spellings.join(',')})`;
+}
 export const isCompleted = (raw: string | null | undefined) => key(raw) === 'completed';
 
 export const MISSING_KEY = 'NeoSMM API kaliti sozlanmagan. Vercel’da server sirlariga NEOSMM_API_KEY qo‘shing.';

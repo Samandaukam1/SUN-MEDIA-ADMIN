@@ -99,7 +99,8 @@ export async function syncSheet(): Promise<{ sent: number; skipped?: string; err
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ secret: cfg.secret, rows: changed }),
       redirect: 'follow',
-      signal: AbortSignal.timeout(10_000),
+      // A cold Apps Script start can pass 10 s; the worker's sends run meanwhile (route limit 60 s).
+      signal: AbortSignal.timeout(25_000),
     });
   } catch (e) {
     return fail(`Google Sheets’ga ulanib bo‘lmadi: ${e instanceof Error ? e.message : String(e)}`);

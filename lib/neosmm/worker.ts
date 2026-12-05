@@ -44,16 +44,22 @@ export async function runWorker({ planId = null, deadlineMs = 25_000 }: { planId
 
   report.recovered = ((await db.rpc('neosmm_recover')).data as number | null) ?? 0;
   report.adopted = await adoptOpenOrders();
+  let sheet: Promise<number> | null = null;
   if (!planId) {
     report.checked = (await refreshStatuses(STATUS_STALE_MS)).checked;
     // Connected Instagram profiles due for their hourly reading (independent of NeoSMM; a failure there is recorded per card).
     report.profiles = await syncDue().catch(() => 0);
-    // New and changed orders into the owner's Google Sheet (no-op until configured; a failure is recorded, retried next run).
-    report.sheet = (await syncSheet().catch(() => ({ sent: 0 }))).sent;
+    // New and changed orders into the owner's Google Sheet (no-op until configured; a failure is recorded, retried next
+    // run). Apps Script can take many seconds to wake up, so it runs alongside the sends below instead of before them.
+    sheet = syncSheet().then((r) => r.sent, () => 0);
   }
+  const done = async () => {
+    if (sheet) report.sheet = await sheet;
+    return report;
+  };
 
   const { data: claimed, error } = await db.rpc('neosmm_claim_parts', { p_limit: MAX_SENDS_PER_RUN, p_lease_seconds: 120, p_plan: planId ?? undefined });
-  if (error || !claimed?.length) return report;
+  if (error || !claimed?.length) return done();
 
   const catalogs = new Map<string, Catalog<'services'>>();
   let balance: Balance | null = null;
@@ -214,5 +220,5 @@ export async function runWorker({ planId = null, deadlineMs = 25_000 }: { planId
     // One part's trouble never stops the others; whatever was written is settled by neosmm_recover, never resent.
     else await r.send().catch((e) => console.error('smm worker: send failed', { order: r.c.order_id, error: e instanceof Error ? e.message : 'unknown' }));
   });
-  return report;
+  return done();
 }

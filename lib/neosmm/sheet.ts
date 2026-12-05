@@ -20,6 +20,7 @@ export type SheetOrder = {
   charge: string | null;
   status: string | null;
   start_count: string | null;
+  remains?: string | null;
   created_at: string;
   accepted_at: string | null;
   completed_at: string | null;
@@ -134,6 +135,24 @@ export function sheetStart(o: Pick<SheetOrder, 'start_count' | 'status'> | undef
   return sheetCount(o.start_count);
 }
 
+const int = (v: string | number | null | undefined) => {
+  const t = String(v ?? '').trim();
+  return /^-?\d+$/.test(t) ? Number(t) : null;
+};
+
+/**
+ * WAITING once the order is finished: the count after the boost — the provider's start count plus what was delivered
+ * (quantity − remains). '' when it cannot be told (no start count measured, or nothing measured and nothing delivered).
+ */
+export function sheetFinal(o: Pick<SheetOrder, 'start_count' | 'quantity' | 'remains'>): string {
+  const start = int(o.start_count);
+  const remains = int(o.remains) ?? 0;
+  if (start === null || !o.quantity) return '';
+  const delivered = Math.max(0, o.quantity - remains);
+  if (start === 0 && delivered === 0) return '';
+  return sheetCount(start + delivered);
+}
+
 const usernameOf = (target: string, known: string | null) => known ?? parseTarget(target, 'Instagram')?.username ?? '';
 
 /** A plain order (not part of a plan). */
@@ -147,7 +166,8 @@ export function orderRow(o: SheetOrder, profileUsername: string | null): SheetRo
     type: sheetType(o.item_name, o.item_category),
     start: sheetStart(o),
     done,
-    waiting: o.quantity ? `${o.quantity}+` : '',
+    // "2000+" while it runs; the final count once it is finished.
+    waiting: (done && sheetFinal(o)) || (o.quantity ? `${o.quantity}+` : ''),
     som: sheetSom(o.charge ?? o.estimate),
     url: o.target,
     username: usernameOf(o.target, profileUsername),
@@ -164,6 +184,8 @@ export function planRow(p: SheetPlan, orders: SheetOrder[], profileUsername: str
   if (allCharged) som = sumDec(placed.map((o) => o.charge!));
   const done = sheetDone(placed.map((o) => o.status), p.status);
   const lastDone = placed.map((o) => o.completed_at).filter(Boolean).sort().pop() ?? null;
+  // The final count: the last part's measured start plus what it delivered (it already includes every earlier part).
+  const final = done ? ([...placed].reverse().map(sheetFinal).find(Boolean) ?? '') : '';
   return {
     key: `p:${p.id}`,
     date: sheetDate(p.created_at),
@@ -172,7 +194,7 @@ export function planRow(p: SheetPlan, orders: SheetOrder[], profileUsername: str
     type: sheetType(p.service_name, p.service_category),
     start: sheetStart(placed[0]),
     done,
-    waiting: `${p.total_quantity}+`,
+    waiting: final || `${p.total_quantity}+`,
     som: sheetSom(som),
     url: p.target,
     username: usernameOf(p.target, profileUsername),

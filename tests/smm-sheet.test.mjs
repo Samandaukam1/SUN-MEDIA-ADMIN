@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 await import('./integration/hooks.mjs');
-const { sheetStart, sheetDate, sheetSom, sheetCount, sheetType, sheetDone, orderRow, planRow, rowFingerprint, sumDec } = await import('../lib/neosmm/sheet.ts');
+const { sheetStart, sheetFinal, sheetDate, sheetSom, sheetCount, sheetType, sheetDone, orderRow, planRow, rowFingerprint, sumDec } = await import('../lib/neosmm/sheet.ts');
 
 const order = (o = {}) => ({
   id: '11111111-1111-1111-1111-111111111111',
@@ -45,6 +45,15 @@ test('SONI = count before the boost; a waiting order\'s 0 is not measured yet', 
   assert.equal(sheetStart(undefined), '');
 });
 
+test('WAITING at the end = start count + delivered', () => {
+  assert.equal(sheetFinal({ start_count: '1439', quantity: 2000, remains: '0' }), '3 439');
+  assert.equal(sheetFinal({ start_count: '1439', quantity: 2000, remains: '150' }), '3 289');
+  assert.equal(sheetFinal({ start_count: '1439', quantity: 2000, remains: '-12' }), '3 451');
+  assert.equal(sheetFinal({ start_count: '0', quantity: 500, remains: '0' }), '500');
+  assert.equal(sheetFinal({ start_count: '0', quantity: 500, remains: '500' }), '');
+  assert.equal(sheetFinal({ start_count: null, quantity: 500, remains: '0' }), '');
+});
+
 test('type from the service name', () => {
   assert.equal(sheetType('Instagram Followers | Real'), 'Follower');
   assert.equal(sheetType('Instagram Reel Views | Max 10M'), 'Views');
@@ -75,8 +84,9 @@ test('a plain order row', () => {
     { ...r, service: undefined },
     { key: 'o:11111111-1111-1111-1111-111111111111', date: '05.12.2026', active: '05.12.2026', until: '', type: 'Follower', start: '1 439', done: '', waiting: '2000+', som: '13 400', url: 'https://www.instagram.com/sunmediauz/', username: 'sunmediauz', service: undefined },
   );
-  const done = orderRow(order({ status: 'Completed', charge: '13300.00', completed_at: '2026-12-09T10:00:00Z' }), null);
+  const done = orderRow(order({ status: 'Completed', charge: '13300.00', remains: '0', completed_at: '2026-12-09T10:00:00Z' }), null);
   assert.equal(done.done, 'Completed');
+  assert.equal(done.waiting, '3 439');
   assert.equal(done.until, '09.12.2026');
   assert.equal(done.som, '13 300');
   assert.notEqual(rowFingerprint(r), rowFingerprint(done));
@@ -108,7 +118,8 @@ test('a plan is one row: total quantity, estimate until all charged, end = last 
   assert.equal(r.until, '10.12.2026');
   assert.equal(r.som, '13 400');
   assert.equal(r.done, '');
-  const finished = planRow({ ...plan, status: 'completed' }, parts.map((p) => ({ ...p, status: 'Completed', charge: '6650', completed_at: '2026-12-10T09:00:00Z' })), null);
+  const finished = planRow({ ...plan, status: 'completed' }, parts.map((p, i) => ({ ...p, status: 'Completed', charge: '6650', remains: '0', start_count: ['1439', '1850'][i], completed_at: '2026-12-10T09:00:00Z' })), null);
   assert.equal(finished.done, 'Completed');
+  assert.equal(finished.waiting, '2 250');
   assert.equal(finished.som, '13 300');
 });
